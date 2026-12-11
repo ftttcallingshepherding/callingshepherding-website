@@ -1,306 +1,142 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { supabase } from "./supabase";
+import "./style.css";
 
-import React, { useEffect, useState } from "react";
-import { supabase } from "./supabase.js";
+const roles = { admin: "管理員", shepherding_member: "呼牧組學員", general_member: "一般學員" };
 
-const ROLE_NAMES = {
-  admin: "管理員",
-  shepherding_member: "呼牧組學員",
-  general_member: "一般學員",
-};
-
-export default function App() {
+function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(e) {
+    e.preventDefault(); setBusy(true); setError("");
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) setError(error.message);
+    setBusy(false);
+  }
+  return <main className="login"><section className="login-card">
+    <div className="logo">牧</div><h1>呼牧組管理平台</h1>
+    <p className="muted">Calling & Shepherding Management</p>
+    <form onSubmit={submit}>
+      <label>電子郵件</label><input type="email" value={email} onChange={e=>setEmail(e.target.value)} required />
+      <label>密碼</label><input type="password" value={password} onChange={e=>setPassword(e.target.value)} required />
+      {error && <p className="error">{error}</p>}
+      <button disabled={busy}>{busy ? "登入中…" : "登入平台"}</button>
+    </form><small>本平台僅供授權使用者登入</small>
+  </section></main>;
+}
 
-  const [user, setUser] = useState(null);
+function Stat({ title, value, note }) {
+  return <article className="stat"><span>{title}</span><strong>{value}</strong><small>{note}</small></article>;
+}
+
+export default function App() {
+  const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
-
+  const [members, setMembers] = useState([]);
+  const [regions, setRegions] = useState([]);
+  const [page, setPage] = useState("dashboard");
+  const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  // 讀取會員資料及驗證帳號狀態
-  async function loadProfile(currentUser) {
-    if (!currentUser) {
-      setUser(null);
-      setProfile(null);
-      return;
-    }
-
-    const { data, error } = await supabase
-      .from("profiles")
-      .select("id, role, is_active")
-      .eq("id", currentUser.id)
-      .maybeSingle();
-
-    if (error) {
-      throw new Error("無法讀取會員資料：" + error.message);
-    }
-
-    if (!data) {
-      await supabase.auth.signOut();
-      setUser(null);
-      setProfile(null);
-      throw new Error("找不到會員資料，請聯絡管理員。");
-    }
-
-    if (!data.is_active) {
-      await supabase.auth.signOut();
-      setUser(null);
-      setProfile(null);
-      throw new Error("此帳號目前已停用，請聯絡管理員。");
-    }
-
-    if (!ROLE_NAMES[data.role]) {
-      await supabase.auth.signOut();
-      setUser(null);
-      setProfile(null);
-      throw new Error("會員角色設定不正確，請聯絡管理員。");
-    }
-
-    setUser(currentUser);
+  async function loadProfile(user) {
+    if (!user) { setProfile(null); return; }
+    const { data, error } = await supabase.from("profiles")
+      .select("id, display_name, role, is_active, created_at").eq("id", user.id).maybeSingle();
+    if (error) throw error;
     setProfile(data);
   }
 
-  // 初始化登入狀態及監聽登入變化
+  async function refresh() {
+    setError("");
+    const [m, r] = await Promise.all([
+      supabase.from("profiles").select("id, display_name, role, is_active, created_at").order("created_at", { ascending: false }),
+      supabase.from("regions").select("id, name, is_active").order("name")
+    ]);
+    if (m.error || r.error) setError(m.error?.message || r.error?.message);
+    else { setMembers(m.data || []); setRegions(r.data || []); }
+  }
+
   useEffect(() => {
-    let mounted = true;
-
-    async function initialize() {
-      try {
-        const { data, error } = await supabase.auth.getSession();
-
-        if (error) throw error;
-
-        if (data.session) {
-          await loadProfile(data.session.user);
-        }
-      } catch (err) {
-        if (mounted) {
-          setError(err.message || "登入狀態讀取失敗。");
-        }
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    }
-
-    initialize();
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "SIGNED_OUT" || !session) {
-        setUser(null);
-        setProfile(null);
-        setLoading(false);
-        return;
-      }
-
-      if (
-        event === "SIGNED_IN" ||
-        event === "TOKEN_REFRESHED" ||
-        event === "USER_UPDATED"
-      ) {
-        setTimeout(async () => {
-          if (!mounted) return;
-
-          try {
-            await loadProfile(session.user);
-            setError("");
-          } catch (err) {
-            if (mounted) {
-              setError(err.message || "會員驗證失敗。");
-            }
-          } finally {
-            if (mounted) setLoading(false);
-          }
-        }, 0);
-      }
+    let live = true;
+    supabase.auth.getSession().then(async ({ data }) => {
+      if (!live) return;
+      setSession(data.session);
+      try { await loadProfile(data.session?.user); }
+      catch (e) { setError(e.message); }
+      finally { if (live) setLoading(false); }
     });
-
-    return () => {
-      mounted = false;
-      subscription.unsubscribe();
-    };
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, s) => {
+      setSession(s);
+      if (!s) setProfile(null);
+      else setTimeout(() => loadProfile(s.user).catch(e => setError(e.message)), 0);
+    });
+    return () => { live = false; listener.subscription.unsubscribe(); };
   }, []);
 
-  // 登入
-  async function handleSubmit(event) {
-    event.preventDefault();
+  useEffect(() => {
+    if (session && profile?.role === "admin" && profile.is_active) refresh();
+  }, [session, profile]);
 
-    setError("");
-    setSubmitting(true);
+  const filtered = useMemo(() => {
+    const q = search.toLowerCase().trim();
+    return members.filter(m => !q || `${m.display_name || ""} ${roles[m.role] || m.role} ${m.id}`.toLowerCase().includes(q));
+  }, [members, search]);
 
-    try {
-      const { data, error } =
-        await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password,
-        });
+  if (loading) return <main className="center">正在確認登入狀態…</main>;
+  if (!session) return <Login />;
+  if (!profile) return <main className="center"><h2>無法讀取會員資料</h2><p>{error || "請聯絡管理員確認帳號資料。"}</p><button onClick={()=>supabase.auth.signOut()}>登出</button></main>;
+  if (!profile.is_active) return <main className="center"><h2>帳號目前未啟用</h2><button onClick={()=>supabase.auth.signOut()}>登出</button></main>;
+  if (profile.role !== "admin") return <main className="center"><h2>登入成功</h2><p>會員角色：{roles[profile.role] || profile.role}</p><p>此階段先開放管理員控制台。</p><button onClick={()=>supabase.auth.signOut()}>登出平台</button></main>;
 
-      if (error) throw error;
+  const active = members.filter(m=>m.is_active).length;
+  const count = role => members.filter(m=>m.role===role).length;
 
-      if (!data.user) {
-        throw new Error("登入失敗，請重新嘗試。");
-      }
-
-      await loadProfile(data.user);
-      setPassword("");
-    } catch (err) {
-      setError(
-        err.message || "登入失敗，請檢查電子郵件及密碼。"
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  // 登出
-  async function handleLogout() {
-    setError("");
-
-    const { error } = await supabase.auth.signOut();
-
-    if (error) {
-      setError("登出失敗：" + error.message);
-      return;
-    }
-
-    setUser(null);
-    setProfile(null);
-    setEmail("");
-    setPassword("");
-  }
-
-  // 載入中
-  if (loading) {
-    return (
-      <main className="login-page">
-        <section className="login-card">
-          <div className="logo">牧</div>
-          <h1>呼牧組管理平台</h1>
-          <p className="subtitle">正在確認登入狀態...</p>
-        </section>
-      </main>
-    );
-  }
-
-  // 已登入：會員首頁
-  if (user && profile) {
-    return (
-      <main className="login-page">
-        <section className="login-card">
-          <div className="logo">牧</div>
-
-          <h1>呼牧組管理平台</h1>
-
-          <p className="subtitle">
-            Calling & Shepherding Management
-          </p>
-
-          <div style={{ margin: "28px 0", textAlign: "left" }}>
-            <h2>登入成功</h2>
-
-            <p>
-              <strong>電子郵件：</strong>
-              {user.email}
-            </p>
-
-            <p>
-              <strong>會員角色：</strong>
-              {ROLE_NAMES[profile.role]}
-            </p>
-
-            <p>
-              <strong>帳號狀態：</strong>
-              正常啟用
-            </p>
+  return <div className="shell">
+    <aside className="sidebar">
+      <div className="brand"><b>牧</b><span>呼牧組管理平台<small>ADMIN WORKSPACE</small></span></div>
+      <p className="nav-label">工作空間</p>
+      <button className={page==="dashboard"?"chosen":""} onClick={()=>setPage("dashboard")}>▦　總覽儀表板</button>
+      <button className={page==="members"?"chosen":""} onClick={()=>setPage("members")}>♙　會員管理</button>
+      <button className={page==="regions"?"chosen":""} onClick={()=>setPage("regions")}>⌖　地區管理</button>
+      <p className="nav-label">後續功能</p>
+      <div className="disabled">▤　呼牧小卡 <small>規劃中</small></div>
+      <div className="disabled">◷　每週進度 <small>規劃中</small></div>
+      <div className="disabled">⚙　系統設定 <small>規劃中</small></div>
+      <div className="side-bottom"><b>{profile.display_name || "管理員"}</b><small>系統管理員</small><button onClick={()=>supabase.auth.signOut()}>登出平台 ↗</button></div>
+    </aside>
+    <main className="main">
+      <header><span>工作空間　/　{page==="dashboard"?"總覽儀表板":page==="members"?"會員管理":"地區管理"}</span><span className="online">● 系統正常</span></header>
+      <div className="content">
+        {error && <p className="error banner">{error}</p>}
+        <div className="heading"><div><small>CALLING & SHEPHERDING</small><h1>{page==="dashboard"?"管理員總覽":page==="members"?"會員管理":"地區管理"}</h1><p>歡迎回到呼牧組管理平台。</p></div><button className="light" onClick={refresh}>↻ 重新整理</button></div>
+        {page==="dashboard" && <>
+          <div className="stats">
+            <Stat title="會員總數" value={members.length} note="已建立會員帳號" />
+            <Stat title="啟用中帳號" value={active} note="目前可正常登入" />
+            <Stat title="呼牧組學員" value={count("shepherding_member")} note="日常呼牧管理角色" />
+            <Stat title="一般學員" value={count("general_member")} note="依授權地區檢視小卡" />
           </div>
-
-          <p className="login-note">
-            身分驗證成功，歡迎使用呼牧組管理平台。
-          </p>
-
-          {error && (
-            <p role="alert" style={{ color: "#b42318" }}>
-              {error}
-            </p>
-          )}
-
-          <button
-            type="button"
-            onClick={handleLogout}
-          >
-            登出平台
-          </button>
-        </section>
-
-        <footer>呼牧組專屬管理平台</footer>
-      </main>
-    );
-  }
-
-  // 尚未登入：登入頁面
-  return (
-    <main className="login-page">
-      <section className="login-card">
-        <div className="logo">牧</div>
-
-        <h1>呼牧組管理平台</h1>
-
-        <p className="subtitle">
-          Calling & Shepherding Management
-        </p>
-
-        <form onSubmit={handleSubmit}>
-          <label htmlFor="email">電子郵件</label>
-
-          <input
-            id="email"
-            type="email"
-            placeholder="請輸入電子郵件"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            autoComplete="username"
-            required
-          />
-
-          <label htmlFor="password">密碼</label>
-
-          <input
-            id="password"
-            type="password"
-            placeholder="請輸入密碼"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            autoComplete="current-password"
-            required
-          />
-
-          {error && (
-            <p
-              role="alert"
-              style={{
-                color: "#b42318",
-                fontSize: "14px",
-                margin: "12px 0",
-              }}
-            >
-              {error}
-            </p>
-          )}
-
-          <button type="submit" disabled={submitting}>
-            {submitting ? "登入驗證中..." : "登入平台"}
-          </button>
-        </form>
-
-        <p className="login-note">
-          本平台僅供授權使用者登入
-        </p>
-      </section>
-
-      <footer>呼牧組專屬管理平台</footer>
+          <div className="columns">
+            <section className="panel"><h2>會員角色分布</h2><p className="hint">依目前會員資料統計</p>
+              {[["管理員",count("admin")],["呼牧組學員",count("shepherding_member")],["一般學員",count("general_member")]].map(x=><div className="role-row" key={x[0]}><span>{x[0]}</span><b>{x[1]}</b></div>)}
+            </section>
+            <section className="panel"><h2>地區概況</h2><p className="hint">目前已建立的地區</p>
+              {regions.map(r=><div className="role-row" key={r.id}><span>{r.name}</span><b className={r.is_active?"green":"red"}>{r.is_active?"啟用":"停用"}</b></div>)}
+            </section>
+          </div>
+          <section className="notice"><b>第一階段管理介面</b><p>目前已連接 Supabase 會員與地區資料。呼牧小卡、每週進度及進階權限管理，會在完成資料表與安全政策後逐步開放。</p></section>
+        </>}
+        {page==="members" && <section className="panel table-panel"><div className="table-head"><div><h2>會員清單</h2><p className="hint">共 {members.length} 位會員</p></div><input placeholder="搜尋姓名、角色或識別碼…" value={search} onChange={e=>setSearch(e.target.value)} /></div>
+          <div className="scroll"><table><thead><tr><th>會員名稱</th><th>角色</th><th>帳號狀態</th><th>建立日期</th></tr></thead><tbody>
+            {filtered.map(m=><tr key={m.id}><td>{m.display_name || "尚未設定名稱"}<small>{m.id.slice(0,8)}…</small></td><td>{roles[m.role] || m.role}</td><td><i className={m.is_active?"tag-on":"tag-off"}>{m.is_active?"啟用中":"已停用"}</i></td><td>{m.created_at?new Date(m.created_at).toLocaleDateString("zh-TW"):"—"}</td></tr>)}
+            {!filtered.length && <tr><td colSpan="4">沒有符合條件的會員</td></tr>}
+          </tbody></table></div><p className="footnote">目前為唯讀清單。新增會員、調整角色及停用帳號，將透過管理員專用 Edge Function 執行，不直接開放前端修改角色。</p>
+        </section>}
+        {page==="regions" && <div className="region-list">{regions.map(r=><section className="panel region" key={r.id}><b>⌖</b><div><h2>{r.name}</h2><small>{r.id}</small></div><i className={r.is_active?"tag-on":"tag-off"}>{r.is_active?"啟用中":"已停用"}</i></section>)}</div>}
+      </div>
     </main>
-  );
+  </div>;
 }
