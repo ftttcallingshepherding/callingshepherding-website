@@ -13,12 +13,20 @@ body {
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
 }
 
 button {
   cursor: pointer;
+}
+
+button:disabled,
+input:disabled,
+select:disabled {
+  cursor: not-allowed;
+  opacity: .6;
 }
 
 .login,
@@ -29,13 +37,18 @@ button {
   padding: 24px;
 }
 
-.login-card {
+.login-card,
+.member-welcome {
   background: white;
   padding: 42px;
   border-radius: 22px;
   width: min(460px, 100%);
   text-align: center;
   box-shadow: 0 12px 45px #193b2b12;
+}
+
+.member-welcome {
+  width: min(500px, 100%);
 }
 
 .logo {
@@ -72,10 +85,25 @@ button {
 }
 
 .login input,
-.table-head input {
+.table-head input,
+.add-member-form input,
+.add-member-form select {
+  width: 100%;
+  min-width: 0;
   padding: 12px;
   border: 1px solid #dce5de;
   border-radius: 9px;
+  background: white;
+  color: #293b32;
+  outline: none;
+}
+
+.login input:focus,
+.table-head input:focus,
+.add-member-form input:focus,
+.add-member-form select:focus {
+  border-color: #6b9a7b;
+  box-shadow: 0 0 0 3px #6b9a7b18;
 }
 
 .login form button,
@@ -88,10 +116,17 @@ button {
   margin-top: 12px;
 }
 
+.login form button:hover,
+.center button:hover,
+.primary:hover {
+  background: #1d4936;
+}
+
 .login small {
   display: block;
   margin-top: 22px;
   color: #98a39c;
+  line-height: 1.7;
 }
 
 .error {
@@ -159,6 +194,10 @@ button {
   margin: 2px 0;
 }
 
+.sidebar > button:hover {
+  background: #254c3b;
+}
+
 .sidebar > button.chosen {
   background: #2d5b47;
   color: white;
@@ -223,6 +262,7 @@ button {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 15px;
   margin-bottom: 26px;
 }
 
@@ -248,6 +288,19 @@ button {
   color: #426650;
   border-radius: 8px;
   padding: 10px 14px;
+}
+
+.light:hover {
+  background: #f5f8f5;
+}
+
+.primary {
+  background: #285744;
+  color: white;
+  border: 0;
+  border-radius: 8px;
+  padding: 11px 16px;
+  white-space: nowrap;
 }
 
 .stats {
@@ -332,6 +385,7 @@ button {
 
 .table-panel {
   padding: 0;
+  overflow: hidden;
 }
 
 .table-head {
@@ -343,8 +397,88 @@ button {
 }
 
 .table-head input {
-  width: min(340px, 50%);
+  width: min(340px, 100%);
   font-size: 12px;
+}
+
+.member-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(520px, 65%);
+}
+
+.member-toolbar input {
+  flex: 1;
+}
+
+.add-member-form {
+  margin: 0 20px 20px;
+  padding: 20px;
+  background: #f8faf8;
+  border: 1px solid #e1eae2;
+  border-radius: 12px;
+}
+
+.form-title {
+  margin-bottom: 16px;
+}
+
+.form-title h3 {
+  font-size: 15px;
+  margin: 0 0 5px;
+}
+
+.form-title p {
+  margin: 0;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 14px;
+}
+
+.form-grid label {
+  display: grid;
+  gap: 7px;
+  color: #5d7064;
+  font-size: 12px;
+}
+
+.form-grid input,
+.form-grid select {
+  font-size: 13px;
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 18px;
+}
+
+.password-result {
+  margin-top: 18px;
+  padding: 14px;
+  border-radius: 9px;
+  background: #eaf5ed;
+  color: #285744;
+  font-size: 12px;
+}
+
+.password-result p {
+  margin: 8px 0 0;
+}
+
+.password-result strong {
+  font-size: 16px;
+  letter-spacing: .5px;
+  margin-left: 5px;
+}
+
+.password-result .hint {
+  color: #64816e;
 }
 
 .scroll {
@@ -354,7 +488,7 @@ button {
 table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 600px;
+  min-width: 850px;
   font-size: 12px;
 }
 
@@ -364,11 +498,13 @@ th {
   text-align: left;
   font-size: 10px;
   padding: 13px 20px;
+  white-space: nowrap;
 }
 
 td {
   padding: 15px 20px;
   border-top: 1px solid #edf1ed;
+  vertical-align: middle;
 }
 
 td small {
@@ -378,12 +514,42 @@ td small {
   margin-top: 4px;
 }
 
+.role-admin {
+  color: #795d9c;
+  font-weight: 600;
+}
+
+.role-select {
+  max-width: 145px;
+  padding: 7px 9px;
+  border: 1px solid #dce5de;
+  border-radius: 7px;
+  color: #426650;
+  background: white;
+  font-size: 11px;
+}
+
+.small-action {
+  border: 1px solid #dce5de;
+  background: white;
+  color: #426650;
+  border-radius: 7px;
+  padding: 7px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.small-action:hover {
+  background: #f0f6f1;
+}
+
 .tag-on,
 .tag-off {
   font-style: normal;
   font-size: 10px;
   padding: 5px 9px;
   border-radius: 20px;
+  white-space: nowrap;
 }
 
 .tag-on {
@@ -394,6 +560,12 @@ td small {
 .tag-off {
   background: #f4eeee;
   color: #9b6666;
+}
+
+.empty {
+  text-align: center;
+  color: #89978e;
+  padding: 30px;
 }
 
 .footnote {
@@ -438,23 +610,50 @@ td small {
   padding: 12px;
   border-radius: 8px;
   font-size: 12px;
+  line-height: 1.6;
 }
 
-@media (max-width: 850px) {
+.success-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 15px;
+  border-radius: 8px;
+  background: #eaf5ed;
+  color: #285744;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.success-banner button {
+  border: 0;
+  background: transparent;
+  color: #426650;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+@media (max-width: 1050px) {
   .sidebar {
-    width: 205px;
+    width: 215px;
   }
 
   .content {
-    padding: 25px 20px;
+    padding: 26px 22px;
   }
 
   .stats {
     grid-template-columns: repeat(2, 1fr);
   }
+
+  .form-grid {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 700px) {
   .shell {
     display: block;
   }
@@ -465,7 +664,7 @@ td small {
   }
 
   .brand {
-    padding-bottom: 10px;
+    padding: 0 7px 10px;
   }
 
   .nav-label,
@@ -487,6 +686,10 @@ td small {
 
   .content {
     padding: 20px 13px;
+  }
+
+  .heading {
+    align-items: flex-start;
   }
 
   .heading h1 {
@@ -514,8 +717,50 @@ td small {
     display: block;
   }
 
-  .table-head input {
+  .member-toolbar {
     width: 100%;
     margin-top: 12px;
+    align-items: stretch;
+  }
+
+  .member-toolbar input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .member-toolbar .primary {
+    padding: 10px;
+  }
+
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .form-actions {
+    flex-wrap: wrap;
+  }
+
+  .add-member-form {
+    margin: 0 12px 15px;
+    padding: 15px;
+  }
+
+  .login-card,
+  .member-welcome {
+    padding: 30px 22px;
+  }
+}
+
+@media (max-width: 380px) {
+  .member-toolbar {
+    flex-direction: column;
+  }
+
+  .member-toolbar .primary {
+    width: 100%;
+  }
+
+  .heading {
+    flex-direction: column;
   }
 }
