@@ -6,11 +6,31 @@ import "./style.css";
 const roles = {
   admin: "管理員",
   shepherding_member: "呼牧組學員",
-  general_member: "一般學員"
+  general_member: "一般學員",
 };
 
+const editableRoles = [
+  { value: "general_member", label: "一般學員" },
+  { value: "shepherding_member", label: "呼牧組學員" },
+];
+
+function getErrorMessage(error) {
+  if (!error) return "發生未知錯誤。";
+
+  if (error.context && typeof error.context.json === "function") {
+    return error.context
+      .json()
+      .then((body) => body.error || body.message || error.message)
+      .catch(() => error.message || "請稍後再試。");
+  }
+
+  return Promise.resolve(
+    error.message || error.error_description || "請稍後再試。"
+  );
+}
+
 function Login() {
-  const [email, setEmail] = useState("");
+  const [account, setAccount] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -20,13 +40,80 @@ function Login() {
     setBusy(true);
     setError("");
 
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password
-    });
+    const accountValue = account.trim();
 
-    if (error) setError(error.message);
-    setBusy(false);
+    try {
+      if (!accountValue) {
+        throw new Error("請輸入學號或管理員電子郵件。");
+      }
+
+      if (!password) {
+        throw new Error("請輸入密碼。");
+      }
+
+      // 管理員：使用原本的 Gmail 登入方式
+      if (accountValue.includes("@")) {
+        const { data, error: loginError } =
+          await supabase.auth.signInWithPassword({
+            email: accountValue,
+            password,
+          });
+
+        if (loginError) throw loginError;
+
+        const { data: adminProfile, error: profileError } =
+          await supabase
+            .from("profiles")
+            .select("id, display_name, role, is_active")
+            .eq("id", data.user.id)
+            .maybeSingle();
+
+        if (profileError) throw profileError;
+
+        if (
+          !adminProfile ||
+          adminProfile.role !== "admin" ||
+          adminProfile.is_active !== true
+        ) {
+          await supabase.auth.signOut();
+          throw new Error("此登入方式僅開放啟用中的管理員使用。");
+        }
+
+        return;
+      }
+
+      // 學員：使用學號登入 Edge Function
+      const { data, error: loginError } =
+        await supabase.functions.invoke("student-login", {
+          body: {
+            student_number: accountValue.toUpperCase(),
+            password,
+          },
+        });
+
+      if (loginError) {
+        throw new Error(await getErrorMessage(loginError));
+      }
+
+      if (!data?.session?.access_token || !data?.session?.refresh_token) {
+        throw new Error(data?.error || "登入服務沒有回傳有效的登入資訊。");
+      }
+
+      const { error: sessionError } = await supabase.auth.setSession({
+        access_token: data.session.access_token,
+        refresh_token: data.session.refresh_token,
+      });
+
+      if (sessionError) throw sessionError;
+    } catch (err) {
+      setError(
+        typeof err?.message === "string"
+          ? err.message
+          : "登入失敗，請確認帳號及密碼。"
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -34,16 +121,16 @@ function Login() {
       <section className="login-card">
         <div className="logo">牧</div>
         <h1>呼牧組管理平台</h1>
-        <p className="muted">
-          Calling & Shepherding Management
-        </p>
+        <p className="muted">Calling & Shepherding Management</p>
 
         <form onSubmit={submit}>
-          <label>電子郵件</label>
+          <label>學號／管理員電子郵件</label>
           <input
-            type="email"
-            value={email}
-            onChange={e => setEmail(e.target.value)}
+            type="text"
+            value={account}
+            onChange={(e) => setAccount(e.target.value)}
+            placeholder="請輸入學號或管理員 Gmail"
+            autoComplete="username"
             required
           />
 
@@ -51,7 +138,9 @@ function Login() {
           <input
             type="password"
             value={password}
-            onChange={e => setPassword(e.target.value)}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="請輸入密碼"
+            autoComplete="current-password"
             required
           />
 
@@ -62,7 +151,9 @@ function Login() {
           </button>
         </form>
 
-        <small>本平台僅供授權使用者登入</small>
+        <small>
+          管理員使用電子郵件登入；學員使用學號登入。
+        </small>
       </section>
     </main>
   );
@@ -78,85 +169,139 @@ function Stat({ title, value, note }) {
   );
 }
 
+function MemberStatus({ active }) {
+  return (
+    <i className={active ? "tag-on" : "tag-off"}>
+      {active ? "啟用中" : "已停用"}
+    </i>
+  );
+}
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
   const [members, setMembers] = useState([]);
   const [regions, setRegions] = useState([]);
+
   const [page, setPage] = useState("dashboard");
   const [search, setSearch] = useState("");
+
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  // 新增會員表單
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newStudentNumber, setNewStudentNumber] = useState("");
+  const [newDisplayName, setNewDisplayName] = useState("");
+  const [newRole, setNewRole] = useState("general_member");
+  const [adding, setAdding] = useState(false);
+
+  // 會員操作狀態
+  const [operatingMemberId, setOperatingMemberId] = useState("");
+
+  // 顯示新增會員的初始密碼
+  const [createdPassword, setCreatedPassword] = useState("");
 
   async function loadProfile(user) {
     if (!user) {
       setProfile(null);
-      return;
+      return null;
     }
 
-    const { data, error } = await supabase
+    const { data, error: profileError } = await supabase
       .from("profiles")
-      .select("id, display_name, role, is_active, created_at")
+      .select(
+        "id, student_number, display_name, role, is_active, created_at"
+      )
       .eq("id", user.id)
       .maybeSingle();
 
-    if (error) throw error;
+    if (profileError) throw profileError;
+
     setProfile(data);
+    return data;
   }
 
   async function refresh() {
+    setRefreshing(true);
     setError("");
 
-    const [m, r] = await Promise.all([
-      supabase
-        .from("profiles")
-        .select("id, display_name, role, is_active, created_at")
-        .order("created_at", { ascending: false }),
+    try {
+      const [memberResult, regionResult] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select(
+            "id, student_number, display_name, role, is_active, created_at"
+          )
+          .order("created_at", { ascending: false }),
 
-      supabase
-        .from("regions")
-        .select("id, name, is_active")
-        .order("name")
-    ]);
+        supabase
+          .from("regions")
+          .select("id, name, is_active")
+          .order("name"),
+      ]);
 
-    if (m.error || r.error) {
-      setError(m.error?.message || r.error?.message);
-    } else {
-      setMembers(m.data || []);
-      setRegions(r.data || []);
+      if (memberResult.error) throw memberResult.error;
+      if (regionResult.error) throw regionResult.error;
+
+      setMembers(memberResult.data || []);
+      setRegions(regionResult.data || []);
+    } catch (err) {
+      setError(err.message || "讀取資料失敗。");
+    } finally {
+      setRefreshing(false);
     }
   }
 
   useEffect(() => {
     let live = true;
 
-    supabase.auth.getSession().then(async ({ data }) => {
-      if (!live) return;
-
-      setSession(data.session);
-
+    async function initialize() {
       try {
-        await loadProfile(data.session?.user);
-      } catch (e) {
-        setError(e.message);
+        const { data, error: sessionError } =
+          await supabase.auth.getSession();
+
+        if (sessionError) throw sessionError;
+        if (!live) return;
+
+        const currentSession = data.session;
+        setSession(currentSession);
+
+        if (currentSession?.user) {
+          await loadProfile(currentSession.user);
+        }
+      } catch (err) {
+        if (live) setError(err.message || "無法確認登入狀態。");
       } finally {
         if (live) setLoading(false);
       }
-    });
+    }
 
-    const { data: listener } =
-      supabase.auth.onAuthStateChange((_event, s) => {
-        setSession(s);
+    initialize();
 
-        if (!s) {
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (_event, currentSession) => {
+        setSession(currentSession);
+
+        if (!currentSession) {
           setProfile(null);
-        } else {
-          setTimeout(
-            () => loadProfile(s.user).catch(e => setError(e.message)),
-            0
-          );
+          setMembers([]);
+          setRegions([]);
+          return;
         }
-      });
+
+        setProfile(null);
+
+        // 避免在 auth callback 中直接執行 Supabase 查詢
+        setTimeout(() => {
+          loadProfile(currentSession.user).catch((err) => {
+            setError(err.message || "讀取會員資料失敗。");
+          });
+        }, 0);
+      }
+    );
 
     return () => {
       live = false;
@@ -173,13 +318,164 @@ export default function App() {
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
 
-    return members.filter(m =>
-      !q ||
-      `${m.display_name || ""} ${roles[m.role] || m.role} ${m.id}`
-        .toLowerCase()
-        .includes(q)
-    );
+    return members.filter((member) => {
+      const content = [
+        member.display_name || "",
+        member.student_number || "",
+        roles[member.role] || member.role || "",
+        member.id || "",
+      ]
+        .join(" ")
+        .toLowerCase();
+
+      return !q || content.includes(q);
+    });
   }, [members, search]);
+
+  async function signOut() {
+    await supabase.auth.signOut();
+    setProfile(null);
+    setSession(null);
+    setMembers([]);
+    setRegions([]);
+    setPage("dashboard");
+  }
+
+  // 管理員新增學員
+  async function createMember(e) {
+    e.preventDefault();
+    setAdding(true);
+    setError("");
+    setNotice("");
+    setCreatedPassword("");
+
+    try {
+      const studentNumber = newStudentNumber.trim().toUpperCase();
+      const displayName = newDisplayName.trim();
+
+      if (!/^[A-Z0-9]{6,20}$/.test(studentNumber)) {
+        throw new Error("學號格式需為 6 至 20 位英數字。");
+      }
+
+      if (!displayName) {
+        throw new Error("請輸入學員姓名。");
+      }
+
+      const { data, error: functionError } =
+        await supabase.functions.invoke("admin-create-student", {
+          body: {
+            student_number: studentNumber,
+            display_name: displayName,
+            role: newRole,
+          },
+        });
+
+      if (functionError) {
+        throw new Error(await getErrorMessage(functionError));
+      }
+
+      if (!data?.success) {
+        throw new Error(data?.error || "新增會員失敗。");
+      }
+
+      setNotice(`已成功建立會員：${displayName}`);
+      setCreatedPassword(data.initial_password || studentNumber);
+
+      setNewStudentNumber("");
+      setNewDisplayName("");
+      setNewRole("general_member");
+
+      await refresh();
+    } catch (err) {
+      setError(err.message || "新增會員失敗。");
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  // 管理員修改學員角色
+  async function updateMemberRole(member, newRole) {
+    if (!newRole || newRole === member.role) return;
+
+    const confirmed = window.confirm(
+      `確定將「${member.display_name || member.student_number}」的角色改為「${roles[newRole]}」嗎？`
+    );
+
+    if (!confirmed) return;
+
+    setOperatingMemberId(member.id);
+    setError("");
+    setNotice("");
+
+    try {
+      const { data, error: functionError } =
+        await supabase.functions.invoke("admin-update-member-role", {
+          body: {
+            member_id: member.id,
+            role: newRole,
+          },
+        });
+
+      if (functionError) {
+        throw new Error(await getErrorMessage(functionError));
+      }
+
+      if (!data?.success) {
+        throw new Error(data?.error || "修改角色失敗。");
+      }
+
+      setNotice(
+        `${member.display_name || member.student_number} 的角色已更新為「${roles[newRole]}」。`
+      );
+
+      await refresh();
+    } catch (err) {
+      setError(err.message || "修改角色失敗。");
+    } finally {
+      setOperatingMemberId("");
+    }
+  }
+
+  // 管理員重設學員密碼
+  async function resetMemberPassword(member) {
+    const confirmed = window.confirm(
+      `確定將「${member.display_name || member.student_number}」的密碼重設為學號 ${member.student_number} 嗎？`
+    );
+
+    if (!confirmed) return;
+
+    setOperatingMemberId(member.id);
+    setError("");
+    setNotice("");
+
+    try {
+      const { data, error: functionError } =
+        await supabase.functions.invoke(
+          "admin-reset-student-password",
+          {
+            body: {
+              member_id: member.id,
+            },
+          }
+        );
+
+      if (functionError) {
+        throw new Error(await getErrorMessage(functionError));
+      }
+
+      if (!data?.success) {
+        throw new Error(data?.error || "重設密碼失敗。");
+      }
+
+      setNotice(
+        `已將 ${member.display_name || member.student_number} 的密碼重設為學號：${data.initial_password || member.student_number}`
+      );
+    } catch (err) {
+      setError(err.message || "重設密碼失敗。");
+    } finally {
+      setOperatingMemberId("");
+    }
+  }
 
   if (loading) {
     return <main className="center">正在確認登入狀態…</main>;
@@ -192,9 +488,7 @@ export default function App() {
       <main className="center">
         <h2>無法讀取會員資料</h2>
         <p>{error || "請聯絡管理員確認帳號資料。"}</p>
-        <button onClick={() => supabase.auth.signOut()}>
-          登出
-        </button>
+        <button onClick={signOut}>登出</button>
       </main>
     );
   }
@@ -203,9 +497,8 @@ export default function App() {
     return (
       <main className="center">
         <h2>帳號目前未啟用</h2>
-        <button onClick={() => supabase.auth.signOut()}>
-          登出
-        </button>
+        <p>如需重新啟用，請聯絡管理員。</p>
+        <button onClick={signOut}>登出</button>
       </main>
     );
   }
@@ -213,18 +506,23 @@ export default function App() {
   if (profile.role !== "admin") {
     return (
       <main className="center">
-        <h2>登入成功</h2>
-        <p>會員角色：{roles[profile.role] || profile.role}</p>
-        <p>此階段先開放管理員控制台。</p>
-        <button onClick={() => supabase.auth.signOut()}>
-          登出平台
-        </button>
+        <section className="member-welcome">
+          <div className="logo">牧</div>
+          <h2>登入成功</h2>
+          <p>{profile.display_name || "學員"}，您好。</p>
+          <p>會員角色：{roles[profile.role] || profile.role}</p>
+          <p className="muted">
+            學員功能將於後續階段逐步開放。
+          </p>
+          <button onClick={signOut}>登出平台</button>
+        </section>
       </main>
     );
   }
 
-  const active = members.filter(m => m.is_active).length;
-  const count = role => members.filter(m => m.role === role).length;
+  const active = members.filter((member) => member.is_active).length;
+  const count = (role) =>
+    members.filter((member) => member.role === role).length;
 
   return (
     <div className="shell">
@@ -277,9 +575,7 @@ export default function App() {
         <div className="side-bottom">
           <b>{profile.display_name || "管理員"}</b>
           <small>系統管理員</small>
-          <button onClick={() => supabase.auth.signOut()}>
-            登出平台 ↗
-          </button>
+          <button onClick={signOut}>登出平台 ↗</button>
         </div>
       </aside>
 
@@ -298,7 +594,18 @@ export default function App() {
         </header>
 
         <div className="content">
-          {error && <p className="error banner">{error}</p>}
+          {error && (
+            <p className="error banner" role="alert">
+              {error}
+            </p>
+          )}
+
+          {notice && (
+            <div className="success-banner" role="status">
+              <span>{notice}</span>
+              <button onClick={() => setNotice("")}>關閉</button>
+            </div>
+          )}
 
           <div className="heading">
             <div>
@@ -313,8 +620,12 @@ export default function App() {
               <p>歡迎回到呼牧組管理平台。</p>
             </div>
 
-            <button className="light" onClick={refresh}>
-              ↻ 重新整理
+            <button
+              className="light"
+              onClick={refresh}
+              disabled={refreshing}
+            >
+              {refreshing ? "讀取中…" : "↻ 重新整理"}
             </button>
           </div>
 
@@ -354,11 +665,11 @@ export default function App() {
                   {[
                     ["管理員", count("admin")],
                     ["呼牧組學員", count("shepherding_member")],
-                    ["一般學員", count("general_member")]
-                  ].map(x => (
-                    <div className="role-row" key={x[0]}>
-                      <span>{x[0]}</span>
-                      <b>{x[1]}</b>
+                    ["一般學員", count("general_member")],
+                  ].map((item) => (
+                    <div className="role-row" key={item[0]}>
+                      <span>{item[0]}</span>
+                      <b>{item[1]}</b>
                     </div>
                   ))}
                 </section>
@@ -367,11 +678,11 @@ export default function App() {
                   <h2>地區概況</h2>
                   <p className="hint">目前已建立的地區</p>
 
-                  {regions.map(r => (
-                    <div className="role-row" key={r.id}>
-                      <span>{r.name}</span>
-                      <b className={r.is_active ? "green" : "red"}>
-                        {r.is_active ? "啟用" : "停用"}
+                  {regions.map((region) => (
+                    <div className="role-row" key={region.id}>
+                      <span>{region.name}</span>
+                      <b className={region.is_active ? "green" : "red"}>
+                        {region.is_active ? "啟用" : "停用"}
                       </b>
                     </div>
                   ))}
@@ -379,97 +690,246 @@ export default function App() {
               </div>
 
               <section className="notice">
-                <b>第一階段管理介面</b>
+                <b>管理平台</b>
                 <p>
-                  目前已連接 Supabase 會員與地區資料。
-                  呼牧小卡、每週進度及進階權限管理，
-                  會在完成資料表與安全政策後逐步開放。
+                  已連接 Supabase 會員與地區資料，並已整合學員登入、
+                  新增會員、角色調整及密碼重設功能。
+                  呼牧小卡與每週進度將於後續階段開放。
                 </p>
               </section>
             </>
           )}
 
           {page === "members" && (
-            <section className="panel table-panel">
-              <div className="table-head">
-                <div>
-                  <h2>會員清單</h2>
-                  <p className="hint">共 {members.length} 位會員</p>
+            <>
+              <section className="panel table-panel">
+                <div className="table-head">
+                  <div>
+                    <h2>會員清單</h2>
+                    <p className="hint">共 {members.length} 位會員</p>
+                  </div>
+
+                  <div className="member-toolbar">
+                    <input
+                      placeholder="搜尋姓名、學號或角色…"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
+
+                    <button
+                      className="primary"
+                      onClick={() => {
+                        setShowAddForm((value) => !value);
+                        setCreatedPassword("");
+                        setError("");
+                      }}
+                    >
+                      {showAddForm ? "取消新增" : "＋ 新增會員"}
+                    </button>
+                  </div>
                 </div>
 
-                <input
-                  placeholder="搜尋姓名、角色或識別碼…"
-                  value={search}
-                  onChange={e => setSearch(e.target.value)}
-                />
-              </div>
+                {showAddForm && (
+                  <form className="add-member-form" onSubmit={createMember}>
+                    <div className="form-title">
+                      <div>
+                        <h3>新增學員帳號</h3>
+                        <p className="hint">
+                          初始密碼會自動設定為學號。
+                        </p>
+                      </div>
+                    </div>
 
-              <div className="scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>會員名稱</th>
-                      <th>角色</th>
-                      <th>帳號狀態</th>
-                      <th>建立日期</th>
-                    </tr>
-                  </thead>
+                    <div className="form-grid">
+                      <label>
+                        學號
+                        <input
+                          value={newStudentNumber}
+                          onChange={(e) =>
+                            setNewStudentNumber(e.target.value.toUpperCase())
+                          }
+                          placeholder="例如：26F012"
+                          minLength={6}
+                          maxLength={20}
+                          required
+                        />
+                      </label>
 
-                  <tbody>
-                    {filtered.map(m => (
-                      <tr key={m.id}>
-                        <td>
-                          {m.display_name || "尚未設定名稱"}
-                          <small>{m.id.slice(0, 8)}…</small>
-                        </td>
+                      <label>
+                        姓名
+                        <input
+                          value={newDisplayName}
+                          onChange={(e) =>
+                            setNewDisplayName(e.target.value)
+                          }
+                          placeholder="請輸入學員姓名"
+                          maxLength={50}
+                          required
+                        />
+                      </label>
 
-                        <td>{roles[m.role] || m.role}</td>
+                      <label>
+                        會員角色
+                        <select
+                          value={newRole}
+                          onChange={(e) => setNewRole(e.target.value)}
+                        >
+                          {editableRoles.map((role) => (
+                            <option key={role.value} value={role.value}>
+                              {role.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
 
-                        <td>
-                          <i className={m.is_active ? "tag-on" : "tag-off"}>
-                            {m.is_active ? "啟用中" : "已停用"}
-                          </i>
-                        </td>
+                    <div className="form-actions">
+                      <button
+                        type="button"
+                        className="light"
+                        onClick={() => setShowAddForm(false)}
+                        disabled={adding}
+                      >
+                        取消
+                      </button>
 
-                        <td>
-                          {m.created_at
-                            ? new Date(m.created_at).toLocaleDateString("zh-TW")
-                            : "—"}
-                        </td>
-                      </tr>
-                    ))}
+                      <button type="submit" className="primary" disabled={adding}>
+                        {adding ? "建立中…" : "建立會員帳號"}
+                      </button>
+                    </div>
 
-                    {!filtered.length && (
-                      <tr>
-                        <td colSpan="4">沒有符合條件的會員</td>
-                      </tr>
+                    {createdPassword && (
+                      <div className="password-result">
+                        <b>會員建立成功</b>
+                        <p>
+                          初始密碼：
+                          <strong>{createdPassword}</strong>
+                        </p>
+                        <p className="hint">
+                          請將學號及初始密碼安全地告知該學員。
+                        </p>
+                      </div>
                     )}
-                  </tbody>
-                </table>
-              </div>
+                  </form>
+                )}
 
-              <p className="footnote">
-                目前為唯讀清單。新增會員、調整角色及停用帳號，
-                將透過管理員專用 Edge Function 執行，
-                不直接開放前端修改角色。
-              </p>
-            </section>
+                <div className="scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>會員名稱</th>
+                        <th>學號</th>
+                        <th>角色</th>
+                        <th>帳號狀態</th>
+                        <th>建立日期</th>
+                        <th>管理操作</th>
+                      </tr>
+                    </thead>
+
+                    <tbody>
+                      {filtered.map((member) => {
+                        const isAdmin = member.role === "admin";
+                        const isBusy = operatingMemberId === member.id;
+
+                        return (
+                          <tr key={member.id}>
+                            <td>
+                              <b>{member.display_name || "尚未設定名稱"}</b>
+                              <small>{member.id.slice(0, 8)}…</small>
+                            </td>
+
+                            <td>{member.student_number || "—"}</td>
+
+                            <td>
+                              {isAdmin ? (
+                                <span className="role-admin">
+                                  {roles.admin}
+                                </span>
+                              ) : (
+                                <select
+                                  className="role-select"
+                                  value={member.role}
+                                  disabled={isBusy || !member.is_active}
+                                  onChange={(e) =>
+                                    updateMemberRole(member, e.target.value)
+                                  }
+                                >
+                                  {editableRoles.map((role) => (
+                                    <option
+                                      key={role.value}
+                                      value={role.value}
+                                    >
+                                      {role.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </td>
+
+                            <td>
+                              <MemberStatus active={member.is_active} />
+                            </td>
+
+                            <td>
+                              {member.created_at
+                                ? new Date(
+                                    member.created_at
+                                  ).toLocaleDateString("zh-TW")
+                                : "—"}
+                            </td>
+
+                            <td>
+                              {isAdmin ? (
+                                <span className="muted">管理員帳號</span>
+                              ) : (
+                                <button
+                                  className="small-action"
+                                  disabled={
+                                    isBusy ||
+                                    !member.is_active ||
+                                    !member.student_number
+                                  }
+                                  onClick={() => resetMemberPassword(member)}
+                                >
+                                  {isBusy ? "處理中…" : "重設密碼"}
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+
+                      {!filtered.length && (
+                        <tr>
+                          <td colSpan="6" className="empty">
+                            沒有符合條件的會員
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <p className="footnote">
+                  管理員帳號不會出現在學員角色修改及密碼重設操作中。
+                  停用／啟用功能尚待建立專用後端服務。
+                </p>
+              </section>
+            </>
           )}
 
           {page === "regions" && (
             <div className="region-list">
-              {regions.map(r => (
-                <section className="panel region" key={r.id}>
+              {regions.map((region) => (
+                <section className="panel region" key={region.id}>
                   <b>⌖</b>
 
                   <div>
-                    <h2>{r.name}</h2>
-                    <small>{r.id}</small>
+                    <h2>{region.name}</h2>
+                    <small>{region.id}</small>
                   </div>
 
-                  <i className={r.is_active ? "tag-on" : "tag-off"}>
-                    {r.is_active ? "啟用中" : "已停用"}
-                  </i>
+                  <MemberStatus active={region.is_active} />
                 </section>
               ))}
             </div>
