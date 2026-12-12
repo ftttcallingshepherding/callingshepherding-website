@@ -8,7 +8,7 @@ function formatDate(value) {
   return new Date(`${value}T00:00:00`).toLocaleDateString("zh-TW");
 }
 
-export default function ShepherdingWorkspace({ profile }) {
+export default function ShepherdingWorkspace({ profile, onSignOut }) {
   const manager = isManagerRole(profile.role);
   const [tab, setTab] = useState("people");
   const [people, setPeople] = useState([]);
@@ -197,7 +197,10 @@ export default function ShepherdingWorkspace({ profile }) {
           <h1>呼牧工作區</h1>
           <p className="hint">{profile.display_name || "學員"}｜{manager ? "管理角色" : "一般學員"}</p>
         </div>
-        <button className="light" onClick={loadBase} disabled={busy}>{busy ? "讀取中…" : "↻ 重新整理"}</button>
+        <div className="workspace-toolbar-actions">
+          <button className="light" onClick={loadBase} disabled={busy}>{busy ? "讀取中…" : "↻ 重新整理"}</button>
+          {onSignOut && <button className="light" onClick={onSignOut}>登出平台</button>}
+        </div>
       </div>
 
       {error && <p className="error banner" role="alert">{error}</p>}
