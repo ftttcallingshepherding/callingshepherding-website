@@ -1,7 +1,5 @@
-
 import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "./supabase";
-import ShepherdingWorkspace from "./ShepherdingWorkspace";
 import "./style.css";
 
 const roles = {
@@ -506,13 +504,17 @@ export default function App() {
 
   if (profile.role !== "admin") {
     return (
-      <main className="member-workspace-shell">
-        <header className="member-workspace-header">
-          <b>牧　呼牧組管理平台</b>
-          <span>{profile.display_name || "學員"}｜{roles[profile.role] || profile.role}</span>
+      <main className="center">
+        <section className="member-welcome">
+          <div className="logo">牧</div>
+          <h2>登入成功</h2>
+          <p>{profile.display_name || "學員"}，您好。</p>
+          <p>會員角色：{roles[profile.role] || profile.role}</p>
+          <p className="muted">
+            學員功能將於後續階段逐步開放。
+          </p>
           <button onClick={signOut}>登出平台</button>
-        </header>
-        <ShepherdingWorkspace profile={profile} />
+        </section>
       </main>
     );
   }
@@ -555,14 +557,15 @@ export default function App() {
           ⌖　地區管理
         </button>
 
-        <p className="nav-label">呼牧管理</p>
+        <p className="nav-label">後續功能</p>
 
-        <button
-          className={page === "shepherding" ? "chosen" : ""}
-          onClick={() => setPage("shepherding")}
-        >
-          ▤　呼牧工作區
-        </button>
+        <div className="disabled">
+          ▤　呼牧小卡 <small>規劃中</small>
+        </div>
+
+        <div className="disabled">
+          ◷　每週進度 <small>規劃中</small>
+        </div>
 
         <div className="disabled">
           ⚙　系統設定 <small>規劃中</small>
@@ -583,9 +586,7 @@ export default function App() {
               ? "總覽儀表板"
               : page === "members"
               ? "會員管理"
-              : page === "regions"
-              ? "地區管理"
-              : "呼牧工作區"}
+              : "地區管理"}
           </span>
 
           <span className="online">● 系統正常</span>
@@ -613,9 +614,7 @@ export default function App() {
                   ? "管理員總覽"
                   : page === "members"
                   ? "會員管理"
-                  : page === "regions"
-                  ? "地區管理"
-                  : "呼牧工作區"}
+                  : "地區管理"}
               </h1>
               <p>歡迎回到呼牧組管理平台。</p>
             </div>
@@ -628,10 +627,6 @@ export default function App() {
               {refreshing ? "讀取中…" : "↻ 重新整理"}
             </button>
           </div>
-
-          {page === "shepherding" && (
-            <ShepherdingWorkspace profile={profile} />
-          )}
 
           {page === "dashboard" && (
             <>
