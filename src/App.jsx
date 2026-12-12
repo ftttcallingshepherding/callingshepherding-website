@@ -601,29 +601,31 @@ export default function App() {
                         </div>
                     )}
 
-                    <div className="heading">
-                        <div>
-                            <small>CALLING & SHEPHERDING</small>
-                            <h1>
-                                {page === "dashboard"
-                                    ? "管理員總覽"
-                                    : page === "members"
-                                        ? "會員管理"
-                                        : page === "regions"
-                                            ? "地區管理"
-                                            : "呼牧工作區"}
-                            </h1>
-                            <p>歡迎回到呼牧組管理平台。</p>
-                        </div>
+                    {page !== "workspace" && (
+                        <div className="heading">
+                            <div>
+                                <small>CALLING & SHEPHERDING</small>
+                                <h1>
+                                    {page === "dashboard"
+                                        ? "管理員總覽"
+                                        : page === "members"
+                                            ? "會員管理"
+                                            : page === "regions"
+                                                ? "地區管理"
+                                                : "呼牧工作區"}
+                                </h1>
+                                <p>歡迎回到呼牧組管理平台。</p>
+                            </div>
 
-                        <button
-                            className="light"
-                            onClick={refresh}
-                            disabled={refreshing}
-                        >
-                            {refreshing ? "讀取中…" : "↻ 重新整理"}
-                        </button>
-                    </div>
+                            <button
+                                className="light"
+                                onClick={refresh}
+                                disabled={refreshing}
+                            >
+                                {refreshing ? "讀取中…" : "↻ 重新整理"}
+                            </button>
+                        </div>
+                    )}
 
                     {page === "dashboard" && (
                         <>
