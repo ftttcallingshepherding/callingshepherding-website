@@ -8,3 +8,11 @@
 - 盤點既有 React/Vite 前端、Supabase schema/RLS/Edge Functions 與 GitHub Pages workflow。
 - 僅新增文件，未修改應用程式、套件、部署 workflow 或 Supabase。
 - 以原有 main 基線建立 develop 整合分支，並在 feature/agent-workflow-foundation 維護本次文件變更。
+
+## 2026-12-14 — PR 品質檢查
+
+- 新增 ESLint 10 flat config、Vitest 5 + jsdom/React Testing Library 設定、單元及元件測試。
+- 新增獨立 Pull Request CI，執行 lint、test:run、build；不連線 Supabase、不部署。
+- build job 使用非機密 placeholder 設定，不讀取 GitHub production Secrets。
+- 移除 React 19 自動 JSX runtime 不需要的 default imports，將導覽全形空格改為 JSX 字串，保留顯示結果。
+- 驗證結果：ESLint 通過，Vitest 10/10 通過，production build 通過；乾淨暫存副本中的 npm ci 通過。

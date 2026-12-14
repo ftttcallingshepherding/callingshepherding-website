@@ -1,14 +1,14 @@
-import React, { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "./supabase";
 
-const isManagerRole = (role) => role === "admin" || role === "shepherding_member";
+export const isManagerRole = (role) => role === "admin" || role === "shepherding_member";
 
-function formatDate(value) {
+export function formatDate(value) {
   if (!value) return "—";
   return new Date(`${value}T00:00:00`).toLocaleDateString("zh-TW");
 }
 
-function formatCreator(creator) {
+export function formatCreator(creator) {
   if (!creator) return "未知建立者";
 
   if (creator.role === "admin") {

@@ -5,6 +5,7 @@
 盤點日期：2026-12-14。保留既有 GitHub Pages 發布方式；本文件不變更 workflow 或 GitHub 設定。
 
 - workflow：.github/workflows/deploy.yml，名稱為 Deploy to GitHub Pages。
+- PR 驗證另由 .github/workflows/ci.yml 執行；只在 pull_request 指向 develop 或 main 時跑 npm ci、lint、Vitest 和 build。Build 使用非機密 placeholder，不讀取正式 Secrets；不部署、不執行 migration 或 Edge Function deployment。
 - 觸發：推送 main 或 workflow_dispatch。
 - build job：GitHub-hosted Ubuntu、Node.js 22、npm install、npm run build；Supabase 前端設定由 Actions Secrets 注入。
 - deploy job：使用 configure-pages、upload-pages-artifact、deploy-pages actions，透過 github-pages environment 發布 dist。
@@ -23,6 +24,7 @@
 - Actions 允許所有 actions，未要求 SHA pinning。
 - GitHub Actions Secret 清單有前端建置所需項目；只核對名稱，未讀取值。
 - 未找到獨立 PR validation workflow、Lint、Unit Test、E2E Test 或自訂失敗通知設定。
+- 本次新增 PR validation workflow；目前仍沒有 E2E workflow 或自訂失敗通知。
 
 以上設定改變會影響正式發布與維運。先取得使用者核准，再配置 main protection、develop、required checks、environment reviewers 及 workflow dispatch policy。不可為了加檢查而重複部署或改變 Pages 發布方式。
 

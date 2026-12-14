@@ -6,7 +6,8 @@
 - 盤點當時本機 Node.js 26.15.0、npm 12.2.3；GitHub Actions 使用 Node.js 22。為貼近 CI，建議使用 Node.js 22。
 - 本機沒有 node_modules 或 .env 設定檔；Supabase CLI 未安裝/不在 PATH。
 - 目前 package scripts：dev、build、preview、deploy。
-- 尚無 ESLint、Vitest、Playwright、React Testing Library、test/lint scripts 或 GitHub PR 檢查 workflow。
+- ESLint 10、Vitest 5、React Testing Library 16 與 jsdom 26 已加入；目前有 lint、test、test:run scripts。尚未導入 Playwright。
+- Vitest 5 需要 Vite 6.4+ 與 Node 22.12+；ESLint 10 需要 Node 22.13+。目前鎖定的 Vite 為 6.4.6，CI 使用 Node 22 major。
 
 ## 本機啟動
 
@@ -16,6 +17,9 @@
 Copy-Item .env.example .env.local
 # 編輯 .env.local，設定 Supabase URL 與 publishable key
 npm ci
+npm run lint
+npm run test:run
+npm run build
 npm run dev
 ~~~
 
@@ -26,9 +30,12 @@ npm run dev
 ~~~powershell
 npm run build
 npm run preview
+npm run lint
+npm run test
+npm run test:run
 ~~~
 
-npm run build 是 production build 檢查，不是 Unit Test。當前沒有已設定的自動化 test/lint 命令。手動冒煙測試應涵蓋：
+npm run test 啟動 Vitest watch mode；npm run test:run 執行一次並以退出碼回報結果。npm run build 是 production build 檢查。手動冒煙測試應涵蓋：
 
 - 登入、profile 不存在/停用及登出流程。
 - 管理員 dashboard、搜尋會員、建立/改角色/重設密碼流程。
@@ -40,12 +47,12 @@ npm run build 是 production build 檢查，不是 Unit Test。當前沒有已�
 
 ## 測試工具導入路線
 
-依小步驟導入，不在本階段增加依賴或重寫功能：
+依小步驟導入，不重寫功能：
 
 1. **ESLint**：先確認 Vite/React JSX 相容設定，加入 lint script，修正現有 lint 問題以小 PR 提交。
-2. **Vitest**：建立 Vite 相容的單元測試設定，先測純函式、輸入驗證和角色/狀態判斷；Supabase 呼叫以 mock 隔離。
-3. **Playwright**：針對關鍵登入與工作流程建立 E2E；使用專用測試 Supabase 專案或穩定 mock，不可指向正式資料。
-4. **CI**：獨立驗證 workflow 對 PR 執行 npm ci → lint → unit test → build → e2e；不得另外觸發第二次正式部署。
+2. **Vitest**：已建立 Vite 相容設定，測試純工具、角色判斷及 Supabase mock 下的工作區元件。
+3. **Playwright**：後續針對關鍵登入與工作流程建立 E2E；使用專用測試 Supabase 專案或穩定 mock，不可指向正式資料。
+4. **CI**：目前 PR workflow 執行 npm ci → lint → unit test → build；build 使用非機密 Supabase placeholder，不讀取 repository Secrets，也不部署。
 
 每一階段先檢查相容性、鎖定套件版本、更新 lockfile、執行既有 build，再以小 PR 漸進導入。
 
