@@ -1,0 +1,54 @@
+# 安全與個人資料規範
+
+## 威脅面與已確認現況
+
+- GitHub repository 為公開 repository。
+- 前端以 Vite 環境變數建立 Supabase client；任何 VITE_ 值會編入瀏覽器建置產物。
+- 前端只可使用 Supabase publishable key。service_role、secret key、資料庫密碼或伺服器 token 絕不可進入前端、repository、issue、PR、文件或日誌。
+- .env.example 列出前端設定欄位；本機沒有 .env 檔。GitHub Actions 有對應的 Secret 名稱；盤點時只確認名稱，沒有讀取值。
+- public schema 的 11 張資料表皆啟用 RLS。
+- people_private 保存電話、LINE、私人備註及聯絡限制，屬敏感個人資料。
+
+## 個人資料最小化
+
+- 只查詢功能必須的欄位與資料列。people_private 僅在選取對象後取得所需欄位。
+- 不將個人資料、密碼、session/token、完整錯誤 payload 寫入 console、分析事件、測試快照或 PR。
+- 測試使用虛構資料及測試帳號；不得直接對正式資料執行測試寫入。
+- 支援/除錯時避免將真實姓名、電話、LINE、學號或私人備註貼入對話。
+
+## RLS 與資料庫權限
+
+- 所有 public tables 必須維持 RLS；每項 schema、view、function、trigger 或 policy 變更都要檢查權限及實際資料存取範圍。
+- 必須考慮 SELECT policy 對 UPDATE 的影響，並檢查 UPDATE 的 USING 和 WITH CHECK 是否能維持授權者與目標身份。
+- 不以單獨的 authenticated role 判定授權；使用明確 owner、role 或對象存取條件。
+- SECURITY DEFINER 函式會提升執行權限。只有必要時採用，限制 EXECUTE 授權、固定 search_path，並在函式內驗證 auth.uid() 及角色/資源權限。
+- 不以 user-editable user_metadata 作為授權來源。
+- Views、RPC、Edge Functions 都需要單獨檢查是否繞過 RLS 或回傳超出必要範圍的欄位。
+- RLS 測試需至少覆蓋未登入、一般學員、呼牧組學員、管理員及無權存取的對象。
+
+## Supabase keys 與環境
+
+- VITE_SUPABASE_URL 和 VITE_SUPABASE_PUBLISHABLE_KEY 可作為瀏覽器 client 設定；publishable key 不是資料授權機制，RLS 仍是必要控制。
+- Edge Function secrets 僅配置於 Supabase 函式環境，不回傳到瀏覽器，不寫入 git。
+- 正式與測試 Supabase 專案必須分離。盤點時 MCP 僅顯示一個相符專案，尚未確認獨立測試專案；每個本機/CI 環境需明確設定目標專案，避免預設指向正式專案。
+- 新增或輪替 Secret 前檢查 GitHub Actions、Supabase function settings 和本機忽略檔；回報變更位置，不輸出 Secret 值。
+
+## Edge Functions
+
+- 部署中函式原始碼目前可經 MCP 取得，但本機 Git 尚未管理。
+- 變更前下載/記錄現行版本、入口檔及必要環境變數名稱；以 Git 做差異審查。
+- 管理操作需在伺服器驗證登入身份、有效 profile、角色、目標資源與輸入。前端按鈕狀態不是安全邊界。
+- 不直接覆蓋正式部署版本；先在隔離測試專案部署，取得正式部署核准後再發布。
+
+## 核准邊界
+
+一般前端修改、文件、單元測試和可回復的本機變更可自主完成。
+
+下列操作先取得使用者明確核准：
+
+- 正式資料庫 schema、RLS、GRANT、Auth、trigger、function 或正式資料寫入。
+- Supabase 正式 Edge Function 部署、Secret 變更或 rotation。
+- 推送/合併 main、變更正式部署流程、GitHub Pages 設定、正式發布或回復正式版本。
+- 可能導致大量刪除、資料遺失或難以回復的操作。
+
+不要因一般程式修改反覆詢問核准；只在上列邊界前停下並說明受影響的資源。
