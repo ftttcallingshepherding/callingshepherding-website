@@ -5,7 +5,7 @@
 - package manager：npm；已提交 package-lock.json。
 - 盤點當時本機 Node.js 26.15.0、npm 12.2.3；GitHub Actions 使用 Node.js 22。為貼近 CI，建議使用 Node.js 22。
 - 本機沒有 node_modules 或 .env 設定檔；Supabase CLI 未安裝/不在 PATH。
-- 目前 package scripts：dev、build、preview、deploy。
+- 目前 package scripts：dev、build、preview、deploy、lint、test、test:run。
 - ESLint 10、Vitest 5、React Testing Library 16 與 jsdom 26 已加入；目前有 lint、test、test:run scripts。尚未導入 Playwright。
 - Vitest 5 需要 Vite 6.4+ 與 Node 22.12+；ESLint 10 需要 Node 22.13+。目前鎖定的 Vite 為 6.4.6，CI 使用 Node 22 major。
 
@@ -45,16 +45,21 @@ npm run test 啟動 Vitest watch mode；npm run test:run 執行一次並以退�
 
 不要以正式資料或正式帳號執行會寫入的手動測試。
 
-## 測試工具導入路線
+## 測試工具
 
-依小步驟導入，不重寫功能：
+1. **ESLint**：`npm run lint` 檢查 React/Vite 前端。
+2. **Vitest**：`npm run test:run` 執行一次單元與元件測試；Supabase 呼叫採 mock，不會寫入資料庫。
+3. **Edge Functions**：需要 Deno 2。於 `supabase/` 執行 `deno task edge:lint`、`deno task edge:check`、`deno task edge:test`。GitHub CI 會安裝 Deno；本機尚未安裝時，請依 Deno 官方方式安裝或使用可用的臨時執行環境。`deno.lock` 鎖定檢查時解析的 npm 依賴。
+4. **Playwright**：尚未導入。之後針對關鍵登入與工作流程建立 E2E；使用專用測試 Supabase 專案或穩定 mock，不可指向正式資料。
+5. **CI**：PR workflow 執行 npm ci → ESLint → Vitest → build，並執行 Deno lint → type check → Edge unit tests。Build 使用非機密 Supabase placeholder，不讀取 repository Secrets，也不部署或連線 Supabase。
 
-1. **ESLint**：先確認 Vite/React JSX 相容設定，加入 lint script，修正現有 lint 問題以小 PR 提交。
-2. **Vitest**：已建立 Vite 相容設定，測試純工具、角色判斷及 Supabase mock 下的工作區元件。
-3. **Playwright**：後續針對關鍵登入與工作流程建立 E2E；使用專用測試 Supabase 專案或穩定 mock，不可指向正式資料。
-4. **CI**：目前 PR workflow 執行 npm ci → lint → unit test → build；build 使用非機密 Supabase placeholder，不讀取 repository Secrets，也不部署。
+## Supabase 無 Docker 開發模式
 
-每一階段先檢查相容性、鎖定套件版本、更新 lockfile、執行既有 build，再以小 PR 漸進導入。
+- `supabase/config.jsonc` 為 CLI 本機設定，已確認 `supabase config validate` 通過；目前沒有匯入完整 schema baseline 或 migration SQL。
+- 目前 Edge unit tests 僅測試抽離的輸入正規化/驗證邏輯，不是 Edge runtime、Supabase Auth 或資料庫整合測試。
+- 沒有 Docker Desktop 時，不執行 `supabase start`、`supabase db reset` 或任何需要本機 Postgres/Edge Runtime 的命令。勿改用正式 Supabase 專案代替。
+- 每個本機 Web API 寫入測試都必須確認 `.env.local` 指向獨立測試專案；目前尚未確認此專案存在，所以只執行 mock/純函式測試。
+- pgTAP / RLS 測試規格見 [tests README](../supabase/tests/README.md)。尚未執行的 schema/RLS 測試不得標示為通過。
 
 ## Git 流程
 

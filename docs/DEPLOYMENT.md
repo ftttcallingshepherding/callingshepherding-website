@@ -5,7 +5,7 @@
 盤點日期：2026-12-14。保留既有 GitHub Pages 發布方式；本文件不變更 workflow 或 GitHub 設定。
 
 - workflow：.github/workflows/deploy.yml，名稱為 Deploy to GitHub Pages。
-- PR 驗證另由 .github/workflows/ci.yml 執行；只在 pull_request 指向 develop 或 main 時跑 npm ci、lint、Vitest 和 build。Build 使用非機密 placeholder，不讀取正式 Secrets；不部署、不執行 migration 或 Edge Function deployment。
+- PR 驗證另由 .github/workflows/ci.yml 執行；只在 pull_request 指向 develop 或 main 時跑 npm ci、ESLint、Vitest、build，以及 Edge Functions 的 Deno lint、type check、unit tests。Build 使用非機密 placeholder，不讀取正式 Secrets；不部署、不連線 Supabase、不執行 migration 或 Edge Function deployment。
 - 觸發：推送 main 或 workflow_dispatch。
 - build job：GitHub-hosted Ubuntu、Node.js 22、npm install、npm run build；Supabase 前端設定由 Actions Secrets 注入。
 - deploy job：使用 configure-pages、upload-pages-artifact、deploy-pages actions，透過 github-pages environment 發布 dist。
@@ -23,8 +23,7 @@
 - workflow_dispatch 已存在；正式部署審核需求尚未由 environment approval 強制執行。
 - Actions 允許所有 actions，未要求 SHA pinning。
 - GitHub Actions Secret 清單有前端建置所需項目；只核對名稱，未讀取值。
-- 未找到獨立 PR validation workflow、Lint、Unit Test、E2E Test 或自訂失敗通知設定。
-- 本次新增 PR validation workflow；目前仍沒有 E2E workflow 或自訂失敗通知。
+- 已有獨立 PR validation workflow，涵蓋 ESLint、Vitest、build 及 Deno Edge Function checks；目前仍沒有 E2E workflow 或自訂失敗通知。Edge Function workflow job 只在 CI runner 安裝 Deno 並對本機原始碼檢查，不需要 Docker/Supabase secrets。
 
 以上設定改變會影響正式發布與維運。先取得使用者核准，再配置 main protection、develop、required checks、environment reviewers 及 workflow dispatch policy。不可為了加檢查而重複部署或改變 Pages 發布方式。
 
@@ -39,6 +38,8 @@ npm run preview
 ~~~
 
 現行 workflow 使用 npm install；後續可評估改為 npm ci 以利用 lockfile 重現安裝，但須在獨立 PR 驗證，且不改 Pages deploy action。
+
+PR CI 也會在 `supabase/` 設定 Deno 2，執行 `deno task edge:lint`、`deno task edge:check`、`deno task edge:test`。該 job 僅檢查 Git 中的函式 source，不需要 Docker、Supabase credentials 或資料庫連線；不會發布 Edge Functions。
 
 ## 核准後的目標流程
 

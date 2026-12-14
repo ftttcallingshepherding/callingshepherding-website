@@ -35,19 +35,19 @@
 - 延續 React、Vite、JSX 和既有元件模式；除需求需要外，不轉換框架、不重寫頁面、不加入大型抽象。
 - 修改聚焦，避免無關重構；檢查輸入驗證、載入狀態、錯誤狀態和無資料狀態。
 - 維持 package-lock.json；新增、移除或升級套件須說明理由並更新 lockfile。
-- 目前沒有 ESLint、Vitest、Playwright 設定或測試 scripts。參照 docs/DEVELOPMENT.md 漸進導入。
+- ESLint、Vitest 及前端單元/元件測試已導入；Edge Functions 另有 Deno lint/type check/unit tests。Playwright 尚未導入，詳見 docs/DEVELOPMENT.md。
 
 ## Supabase、資料庫與個人資料
 
 - 執行 Supabase 任務前讀 Supabase skill；編寫或審查 SQL、索引、RLS、schema 時同時使用 supabase-postgres-best-practices skill 並查閱相關規則。
 - Supabase 介面會變動；實作前依 skill 檢查 Supabase changelog 及相關官方文件，不依賴過時記憶。
-- Schema 變更須以 migration 管理，先在獨立測試專案或本機環境驗證，再提交 migration。此 repo 目前沒有 supabase/config.toml、supabase/migrations 或函式原始碼，且目前環境找不到 Supabase CLI；不得假設已存在 migration 流程。
+- Schema 變更須以 `supabase/migrations/*.sql` 管理，先在獨立測試專案或本機 Supabase 環境驗證，再提交 migration。根目錄 `supabase/config.jsonc` 是 CLI 本機設定；目前尚未匯入已部署資料庫的完整 migration 基線，且未確認獨立測試專案。執行 `db reset`、`db push`、`migration repair` 前先檢查目標及核准狀態。
 - 每次資料庫變更檢查 RLS、GRANT、索引、外鍵、角色、個資範圍及回復方式。RLS 是必要伺服器端控制，不能用 UI 隱藏按鈕取代。
 - 正式資料庫 schema、RLS、Auth、trigger、security-definer function 或正式資料寫入屬高風險；執行前須取得使用者明確核准。不得用正式資料做測試寫入。
-- 正式與測試 Supabase 專案須分離；無法確認目標專案時，停止依賴該環境的寫入並釐清目標。
+- 正式與測試 Supabase 專案須分離；無法確認目標專案時，停止依賴該環境的寫入並釐清目標。沒有 Docker 或隔離資料庫時，只做文件、靜態檢查與 mock 單元測試；不以正式資料庫代替本機測試。
 - people_private 含電話、LINE、備註和聯絡限制等個人資料；只讀取必要欄位。日誌、錯誤、截圖及測試資料不得包含真實個資。
 - 不得將 service_role、secret key、資料庫密碼或伺服器憑證放進前端、VITE_ 變數、repository、PR、文件或日誌。VITE_ 變數會進入瀏覽器建置產物；前端只使用 publishable key。
-- 不得直接覆蓋部署中的 Edge Function。先從 MCP 取得現行原始碼與版本，與 Git 比較，在隔離環境測試，經核准後才部署。
+- 四個已部署 Edge Function 原始碼現已納入 `supabase/functions/`；修改前核對 MCP 部署版本、Git 差異及環境變數名稱。不得直接覆蓋部署中的 Edge Function；先在隔離環境測試，經核准後才部署。
 - SECURITY DEFINER 須有必要性、有限執行權限、固定 search_path、身份/授權檢查及測試，不能用來迴避修正 RLS。
 
 ## 測試與部署
@@ -55,6 +55,7 @@
 - 目標檢查順序：安裝鎖定套件、Lint、Unit Test、Build、E2E Test。測試不得依賴正式資料或正式帳號。
 - 測試工具不存在時，先建立小型試點並在 PR 說明，避免大量引入工具或重構。
 - GitHub Pages 目前由 .github/workflows/deploy.yml 在 main push 時自動部署，亦允許 workflow_dispatch；不新增第二條正式部署路徑。
+- GitHub PR CI 只執行 Node 品質檢查/build，以及 Edge Functions 的 Deno lint、type check、mock unit tests；不得讀取 production secrets、部署 Pages/Functions 或執行 migration。
 - 正式發布、workflow、GitHub Pages 環境、branch protection、Actions 權限及 secrets 設定須核准後才可更動。
 - 正式發布核准完成前，不得推送 main、合併到 main、手動觸發部署或修改正式 Supabase。
 - 回復使用可追蹤的 revert PR/commit；不得 force push 或直接覆蓋正式環境。

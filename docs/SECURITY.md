@@ -22,6 +22,7 @@
 - 必須考慮 SELECT policy 對 UPDATE 的影響，並檢查 UPDATE 的 USING 和 WITH CHECK 是否能維持授權者與目標身份。
 - 不以單獨的 authenticated role 判定授權；使用明確 owner、role 或對象存取條件。
 - SECURITY DEFINER 函式會提升執行權限。只有必要時採用，限制 EXECUTE 授權、固定 search_path，並在函式內驗證 auth.uid() 及角色/資源權限。
+- 2026-12-14 grants inventory 發現 anon 等 API roles 在多張表上列有 `TRUNCATE`、`REFERENCES`、`TRIGGER` grants。TRUNCATE 不受 RLS 保護；需在正式安全審查核實 ACL 來源與必要性，未經核准不得直接調整。細節及核對範圍見 [DATABASE.md](DATABASE.md)。
 - 不以 user-editable user_metadata 作為授權來源。
 - Views、RPC、Edge Functions 都需要單獨檢查是否繞過 RLS 或回傳超出必要範圍的欄位。
 - RLS 測試需至少覆蓋未登入、一般學員、呼牧組學員、管理員及無權存取的對象。
@@ -35,10 +36,11 @@
 
 ## Edge Functions
 
-- 部署中函式原始碼目前可經 MCP 取得，但本機 Git 尚未管理。
+- 四個 ACTIVE 部署函式原始碼已從 Supabase MCP 完整擷取並納入 `supabase/functions/`；版本與 `verify_jwt` 狀態記於 `docs/DATABASE.md`。原始碼包含 server-only 環境變數名稱，不含其值。
 - 變更前下載/記錄現行版本、入口檔及必要環境變數名稱；以 Git 做差異審查。
 - 管理操作需在伺服器驗證登入身份、有效 profile、角色、目標資源與輸入。前端按鈕狀態不是安全邊界。
 - 不直接覆蓋正式部署版本；先在隔離測試專案部署，取得正式部署核准後再發布。
+- 目前無 Docker，亦未確認獨立測試 Supabase 專案；Edge mock tests 不驗證遠端 Auth、RLS 或資料庫互動。不可對正式專案執行測試寫入或部署。
 
 ## 核准邊界
 

@@ -41,6 +41,11 @@ flowchart LR
 | vite.config.js | React plugin 及 GitHub Pages base path。 |
 | package.json / package-lock.json | npm scripts、套件宣告及鎖定依賴。 |
 | .github/workflows/deploy.yml | 既有 GitHub Pages 建置及部署流程。 |
+| .github/workflows/ci.yml | develop/main PR 的前端品質檢查及 Edge Function 靜態/unit checks；不部署。 |
+| supabase/config.jsonc | Supabase CLI 本機設定；未連結遠端，尚無可重播 schema baseline。 |
+| supabase/functions/ | 四支已部署 Edge Function 的 source snapshot。 |
+| supabase/deno.json / deno.lock | Deno lint/type check/unit test 工作及鎖定依賴。 |
+| docs/MIGRATIONS.md / supabase/tests/README.md | Migration 流程及尚未執行的 pgTAP/RLS 測試規格。 |
 
 技術依賴：React 19、React DOM 19、Vite 6、@vitejs/plugin-react、@supabase/supabase-js 2、gh-pages。版本範圍及實際鎖定套件以 package.json 和 package-lock.json 為準。
 
@@ -59,7 +64,7 @@ flowchart LR
 2. 使用者資料透過 supabase-js 直接讀寫 exposed public tables；RLS 決定可見與可修改資料。
 3. 建立/修改會員與登入流程透過 Edge Functions。
 4. 工作區使用 get_assignable_members_for_region 取得指派候選人，使用 get_weekly_update_creators 顯示每週紀錄建立者。
-5. Supabase MCP 顯示目前有 4 個 ACTIVE Edge Functions。程式碼可由 MCP 讀取，但未納入本 repository。
+5. Supabase MCP 顯示目前有 4 個 ACTIVE Edge Functions；原始碼已納入 `supabase/functions/`，部署版本沒有因本階段而變更。
 
 ## 託管
 
@@ -67,6 +72,6 @@ GitHub Pages 使用 workflow build 型態；Vite base path 設定為 repository 
 
 ## 目前邊界
 
-- 沒有本機 Supabase CLI 專案設定、migrations、seed、Edge Function 原始碼或本地資料庫設定。
-- 沒有 ESLint、Vitest、Playwright 設定，也沒有 test/lint scripts。
+- 本機已有 CLI 設定及 Edge Function 原始碼，但還沒有已審核的 migration baseline/seed，也沒有本機資料庫；正式 DB 7 筆 migration 還未進 Git。
+- ESLint、Vitest、Edge Deno lint/type checks/unit tests 已建立；Playwright/E2E 尚未導入。
 - README 目前只有專案名稱，開發流程以 docs 及 AGENTS.md 補足。

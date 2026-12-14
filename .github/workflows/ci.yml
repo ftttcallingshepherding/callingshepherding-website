@@ -39,3 +39,29 @@ jobs:
         env:
           VITE_SUPABASE_URL: https://example.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
+
+  edge-functions:
+    name: Edge Function lint, type check, and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Lint Edge Functions
+        run: deno task edge:lint
+        working-directory: supabase
+
+      - name: Type check Edge Functions
+        run: deno task edge:check
+        working-directory: supabase
+
+      - name: Run Edge Function unit tests
+        run: deno task edge:test
+        working-directory: supabase
