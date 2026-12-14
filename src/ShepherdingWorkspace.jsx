@@ -8,12 +8,34 @@ function formatDate(value) {
   return new Date(`${value}T00:00:00`).toLocaleDateString("zh-TW");
 }
 
+function formatCreator(creator) {
+  if (!creator) return "未知建立者";
+
+  if (creator.role === "admin") {
+    return "管理員";
+  }
+
+  const name = creator.display_name || "未設定姓名";
+  const number = creator.student_number ? `（${creator.student_number}）` : "";
+
+  if (creator.role === "shepherding_member") {
+    return `呼牧組｜${name}${number}`;
+  }
+
+  if (creator.role === "general_member") {
+    return `${name}${number}`;
+  }
+
+  return `${name}${number}`;
+}
+
 export default function ShepherdingWorkspace({ profile, onSignOut }) {
   const manager = isManagerRole(profile.role);
   const [tab, setTab] = useState("people");
   const [people, setPeople] = useState([]);
   const [regions, setRegions] = useState([]);
   const [weekly, setWeekly] = useState([]);
+  const [weeklyCreators, setWeeklyCreators] = useState({});
   const [selected, setSelected] = useState(null);
   const [privateData, setPrivateData] = useState(null);
   const [assignments, setAssignments] = useState([]);
@@ -42,9 +64,27 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
       if (peopleResult.error) throw peopleResult.error;
       if (regionResult.error) throw regionResult.error;
       if (weeklyResult.error) throw weeklyResult.error;
+
+      const weeklyRows = weeklyResult.data || [];
+      const creatorIds = [...new Set(weeklyRows.map((row) => row.created_by).filter(Boolean))];
+      let creatorMap = {};
+
+      if (creatorIds.length) {
+        const { data: creatorRows, error: creatorError } = await supabase.rpc(
+          "get_weekly_update_creators",
+          { target_user_ids: creatorIds }
+        );
+        if (creatorError) throw creatorError;
+
+        creatorMap = Object.fromEntries(
+          (creatorRows || []).map((creator) => [creator.id, creator])
+        );
+      }
+
       setPeople(peopleResult.data || []);
       setRegions(regionResult.data || []);
-      setWeekly(weeklyResult.data || []);
+      setWeekly(weeklyRows);
+      setWeeklyCreators(creatorMap);
     } catch (e) {
       setError(e.message || "讀取呼牧資料失敗。");
     } finally {
@@ -261,7 +301,12 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
           <div className="workspace-list-head"><h2>每週進度紀錄</h2><span className="hint">共 {weekly.length} 筆</span></div>
           {selected && <button className="light" onClick={() => setSelected(null)}>顯示全部紀錄</button>}
           <div className="scroll"><table><thead><tr><th>對象</th><th>週起始日</th><th>接觸狀態</th><th>進度摘要</th><th>建立者</th><th>操作</th></tr></thead><tbody>
-            {selectedWeekly.map((row) => { const person = people.find((p) => p.id === row.person_id); const canEdit = manager || row.created_by === profile.id; return <tr key={row.id}><td>{person?.full_name || "對象資料"}</td><td>{formatDate(row.week_start_date)}</td><td>{row.contact_status || "—"}</td><td>{row.progress_summary || "—"}</td><td>{row.created_by === profile.id ? "自己" : "其他學員"}</td><td>{canEdit && <button className="small-action" onClick={() => updateWeekly(row)} disabled={busy}>修改摘要</button>}</td></tr>; })}
+            {selectedWeekly.map((row) => {
+              const person = people.find((p) => p.id === row.person_id);
+              const canEdit = manager || row.created_by === profile.id;
+              const creator = weeklyCreators[row.created_by];
+              return <tr key={row.id}><td>{person?.full_name || "對象資料"}</td><td>{formatDate(row.week_start_date)}</td><td>{row.contact_status || "—"}</td><td>{row.progress_summary || "—"}</td><td>{formatCreator(creator)}</td><td>{canEdit && <button className="small-action" onClick={() => updateWeekly(row)} disabled={busy}>修改摘要</button>}</td></tr>;
+            })}
             {!selectedWeekly.length && <tr><td colSpan="6" className="empty">目前沒有每週紀錄。</td></tr>}
           </tbody></table></div>
           {selected && <form className="workspace-form" onSubmit={createWeekly}><h3>新增每週紀錄：{selected.full_name}</h3><div className="workspace-form-grid"><label>週起始日<input type="date" required value={weeklyForm.week_start_date} onChange={(e) => setWeeklyForm({ ...weeklyForm, week_start_date: e.target.value })} /></label><label>接觸狀態<input value={weeklyForm.contact_status} onChange={(e) => setWeeklyForm({ ...weeklyForm, contact_status: e.target.value })} placeholder="輸入接觸狀態" /></label><label className="wide">進度摘要<textarea value={weeklyForm.progress_summary} onChange={(e) => setWeeklyForm({ ...weeklyForm, progress_summary: e.target.value })} /></label><label className="wide">備註<textarea value={weeklyForm.notes} onChange={(e) => setWeeklyForm({ ...weeklyForm, notes: e.target.value })} /></label></div><div className="form-actions"><button className="primary" disabled={busy}>新增紀錄</button></div></form>}
