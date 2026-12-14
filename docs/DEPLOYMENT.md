@@ -17,7 +17,7 @@
 ## GitHub 目前控制缺口
 
 - main 尚未設定 branch protection/ruleset；推送 main 會直接啟動正式部署。
-- 遠端目前只有 main，沒有 develop。
+- 初始盤點時遠端只有 main；本次基礎建置以相同基線建立 develop 整合分支，未修改 main 或 Pages 設定。
 - github-pages environment 限制 main，但沒有部署核准人或 required reviewers。
 - workflow_dispatch 已存在；正式部署審核需求尚未由 environment approval 強制執行。
 - Actions 允許所有 actions，未要求 SHA pinning。

@@ -7,4 +7,4 @@
 - 建立 AGENTS.md 及專案架構、資料庫、安全、開發、部署文件。
 - 盤點既有 React/Vite 前端、Supabase schema/RLS/Edge Functions 與 GitHub Pages workflow。
 - 僅新增文件，未修改應用程式、套件、部署 workflow 或 Supabase。
-- 建立本機分支 feature/agent-workflow-foundation；尚未推送。
+- 以原有 main 基線建立 develop 整合分支，並在 feature/agent-workflow-foundation 維護本次文件變更。
