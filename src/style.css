@@ -1031,7 +1031,8 @@ td small {
 }
 
 .workspace-detail-heading p,
-.workspace-detail-grid p {
+.workspace-detail-grid p,
+.workspace-detail-content p {
   color: #748379;
   font-size: 12px;
   line-height: 1.8;
@@ -1047,6 +1048,111 @@ td small {
 .workspace-detail .panel h3 {
   margin: 0 0 12px;
   font-size: 14px;
+}
+
+.workspace-detail-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  border-bottom: 1px solid #dfe8e1;
+  scrollbar-width: thin;
+}
+
+.workspace-detail-tabs button {
+  flex: 0 0 auto;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  padding: 11px 13px;
+  background: transparent;
+  color: #728278;
+  font: inherit;
+  font-size: 12px;
+}
+
+.workspace-detail-tabs button.active {
+  border-bottom-color: #285744;
+  color: #285744;
+  font-weight: 700;
+}
+
+.workspace-detail-tabs button:focus-visible {
+  outline: 2px solid #285744;
+  outline-offset: -2px;
+}
+
+.workspace-detail-content {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.workspace-detail-content > .panel {
+  padding: 20px;
+  border: 1px solid #e1e9e2;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.workspace-detail-content > .panel h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+
+.history-list {
+  display: grid;
+  gap: 10px;
+}
+
+.history-card {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #e6ece7;
+  border-radius: 10px;
+  background: #fbfcfb;
+}
+
+.history-card-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.history-card-heading strong {
+  color: #293b32;
+  font-size: 13px;
+}
+
+.history-card-heading time,
+.history-card > p {
+  color: #748379;
+  font-size: 12px;
+}
+
+.history-card > p {
+  margin: 7px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.history-status {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 4px 8px;
+  background: #f1f3ef;
+  color: #65746a;
+  font-size: 11px;
+}
+
+.history-status.active {
+  background: #eaf5ed;
+  color: #316448;
+}
+
+.history-status.inactive {
+  background: #fff1ec;
+  color: #98533e;
 }
 
 @media (max-width: 900px) {
@@ -1085,6 +1191,11 @@ td small {
   .workspace-detail-grid,
   .workspace-form-grid {
     grid-template-columns: 1fr;
+  }
+
+  .workspace-detail-tabs {
+    margin-right: -13px;
+    padding-right: 13px;
   }
 
   .workspace-form-grid .wide {

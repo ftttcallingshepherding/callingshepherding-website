@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   formatCreator,
   formatDate,
+  formatTimestamp,
   isManagerRole,
 } from "../src/ShepherdingWorkspace";
 
@@ -27,6 +28,17 @@ describe("formatDate", () => {
 
   it("formats a date in the existing zh-TW locale", () => {
     expect(formatDate("2026-12-14")).toContain("2026");
+  });
+});
+
+describe("formatTimestamp", () => {
+  it("returns a placeholder for missing or invalid timestamps", () => {
+    expect(formatTimestamp(null)).toBe("—");
+    expect(formatTimestamp("not-a-date")).toBe("—");
+  });
+
+  it("formats a valid timestamp", () => {
+    expect(formatTimestamp("2026-12-14T08:00:00Z")).toContain("2026");
   });
 });
 
