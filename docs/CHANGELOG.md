@@ -24,3 +24,10 @@
 - 新增 migration 歷史/目前 schema 對帳、migration 管理文件與未執行 pgTAP/RLS 測試規格；seed 預設關閉。
 - 驗證：Supabase CLI config validate 通過；Deno lint/type check/unit tests 通過。Docker、正式 DB migration、pgTAP/RLS 整合測試均未執行。
 - 無正式 Supabase、GitHub Pages、Auth、RLS 或資料列變更。
+
+## 2026-12-15 — 呼牧對象清單
+
+- 呼牧工作區加入對象列表搜尋、地區/階段/負責學員篩選、姓名/階段/更新時間排序，以及管理角色的啟用狀態篩選。
+- 對象卡片顯示地區、會所、目前階段、聯絡狀態與負責學員；一般學員只使用 RLS 回傳的資料，隱藏無權讀取的學員姓名。
+- 讀取改為選取畫面所需欄位；沒有新增資料庫、RLS 或 Edge Function 變更。
+- Vitest 加入搜尋、篩選、排序及角色畫面測試。
