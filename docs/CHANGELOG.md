@@ -48,3 +48,11 @@
 - 使用 mock 增加角色顯示、預填、payload、驗證、儲存成功/失敗、無更新列、取消及重複送出的測試。
 - `docs/SECURITY.md` 記錄已確認的停用產品規則，標明後端實作待後續；未實作啟用／停用功能。
 - 未修改 Supabase schema、RLS、RPC、Edge Functions、正式資料、Secrets 或部署設定；mock 測試不是 RLS/資料庫整合測試。
+
+## 2026-12-15 — 呼牧對象私人資料編輯
+
+- 管理員及呼牧組學員可在詳細資料頁編輯電話、LINE、一般備註、過往狀態及聯絡限制；一般學員仍為唯讀。
+- 沿用登入中的 Supabase client 和現有 RLS。已有 `people_private` 列時依 `person_id` 更新；無列時明確新增並帶入 `person_id`，未使用 upsert。
+- 新增/更新 payload 均由欄位 allowlist 組成；不送出 `source_private_data`、`created_at` 或 `updated_at`，更新時間由現有資料庫 trigger 維護。僅在取得對應 person_id 的成功資料列後更新畫面。
+- 新增 mock 測試涵蓋角色、既有資料更新、缺列新增、欄位 allowlist、錯誤保留輸入、取消及重複送出；這些測試不驗證真實 RLS 或資料庫整合。
+- 未修改資料庫、RLS、trigger、RPC、Edge Functions、正式資料、Secrets 或部署設定；未使用瀏覽器執行寫入。

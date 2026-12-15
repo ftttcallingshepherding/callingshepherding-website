@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  buildPrivateDataInsertPayload,
+  buildPrivateDataPayload,
   buildPersonUpdatePayload,
+  PRIVATE_EDITABLE_FIELDS,
   PERSON_EDITABLE_FIELDS,
   validatePersonEditForm,
 } from "../src/workspaceUtils";
@@ -123,5 +126,59 @@ describe("person basic-data edit helpers", () => {
     expect(validatePersonEditForm({ ...validForm, gender: "其他" })).toContain("性別選項無效");
     expect(validatePersonEditForm({ ...validForm, responsible_elder_contacted: "yes" })).toContain("長老聯絡狀態無效");
     expect(validatePersonEditForm({ ...validForm, responsible_elder_contact_date: "2026-02-30" })).toContain("有效的長老聯絡日期");
+  });
+});
+
+describe("private-data edit helpers", () => {
+  it("builds an explicit private-data update allowlist and maps empty optional values to null", () => {
+    const payload = buildPrivateDataPayload({
+      phone: "  TEST-PHONE  ",
+      line_id: " ",
+      general_notes: " TEST-NOTE ",
+      past_status_notes: "",
+      contact_restrictions: " TEST-LIMIT ",
+      person_id: "forbidden-id",
+      source_private_data: { forbidden: true },
+      created_at: "forbidden-created-at",
+      updated_at: "forbidden-updated-at",
+    });
+
+    expect(Object.keys(payload).sort()).toEqual([...PRIVATE_EDITABLE_FIELDS].sort());
+    expect(payload).toEqual({
+      phone: "TEST-PHONE",
+      line_id: null,
+      general_notes: "TEST-NOTE",
+      past_status_notes: null,
+      contact_restrictions: "TEST-LIMIT",
+    });
+  });
+
+  it("adds only the person_id to the allowlisted insert payload", () => {
+    const payload = buildPrivateDataInsertPayload("person-1", {
+      phone: "",
+      line_id: "TEST-LINE",
+      general_notes: "",
+      past_status_notes: "TEST-PAST",
+      contact_restrictions: "",
+      source_private_data: { forbidden: true },
+      updated_at: "forbidden-timestamp",
+    });
+
+    expect(Object.keys(payload).sort()).toEqual([
+      "contact_restrictions",
+      "general_notes",
+      "line_id",
+      "past_status_notes",
+      "person_id",
+      "phone",
+    ]);
+    expect(payload).toEqual({
+      person_id: "person-1",
+      phone: null,
+      line_id: "TEST-LINE",
+      general_notes: null,
+      past_status_notes: "TEST-PAST",
+      contact_restrictions: null,
+    });
   });
 });

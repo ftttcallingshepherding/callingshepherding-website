@@ -47,6 +47,31 @@ export function buildPersonUpdatePayload(form) {
   };
 }
 
+export const PRIVATE_EDITABLE_FIELDS = Object.freeze([
+  "phone",
+  "line_id",
+  "general_notes",
+  "past_status_notes",
+  "contact_restrictions",
+]);
+
+export function buildPrivateDataPayload(form) {
+  return {
+    phone: form.phone.trim() || null,
+    line_id: form.line_id.trim() || null,
+    general_notes: form.general_notes.trim() || null,
+    past_status_notes: form.past_status_notes.trim() || null,
+    contact_restrictions: form.contact_restrictions.trim() || null,
+  };
+}
+
+export function buildPrivateDataInsertPayload(personId, form) {
+  return {
+    person_id: personId,
+    ...buildPrivateDataPayload(form),
+  };
+}
+
 export function filterAndSortPeople({
   people,
   regions,

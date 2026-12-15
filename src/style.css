@@ -1021,6 +1021,17 @@ td small {
   gap: 16px;
 }
 
+.detail-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.detail-section-heading h3 {
+  margin: 0;
+}
+
 .workspace-detail-heading {
   padding: 8px 0;
 }
@@ -1207,6 +1218,11 @@ td small {
   .workspace-detail-tabs {
     margin-right: -13px;
     padding-right: 13px;
+  }
+
+  .detail-section-heading {
+    align-items: flex-start;
+    flex-direction: column;
   }
 
   .workspace-form-grid .wide {

@@ -7,6 +7,7 @@ const mockSupabase = vi.hoisted(() => ({
   errors: {},
   queries: [],
   updates: [],
+  inserts: [],
   updateGate: null,
   emptyUpdate: false,
   rpcResults: {},
@@ -19,10 +20,15 @@ vi.mock("../src/supabase", () => ({
       const filters = [];
       const includes = [];
       let updatePayload = null;
+      let insertPayload = null;
       const query = {
         select: () => query,
         update: (payload) => {
           updatePayload = payload;
+          return query;
+        },
+        insert: (payload) => {
+          insertPayload = payload;
           return query;
         },
         eq: (column, value) => {
@@ -42,7 +48,7 @@ vi.mock("../src/supabase", () => ({
       };
 
       async function resolveQuery() {
-        mockSupabase.queries.push({ table, filters: [...filters], includes: [...includes], isUpdate: Boolean(updatePayload) });
+        mockSupabase.queries.push({ table, filters: [...filters], includes: [...includes], isUpdate: Boolean(updatePayload), isInsert: Boolean(insertPayload) });
         let rows = [...(mockSupabase.tables[table] || [])];
         for (const [column, value] of filters) {
           rows = rows.filter((row) => row[column] === value);
@@ -54,13 +60,22 @@ vi.mock("../src/supabase", () => ({
           mockSupabase.updates.push({ table, filters: [...filters], payload: { ...updatePayload } });
           if (mockSupabase.updateGate) await mockSupabase.updateGate;
           if (!mockSupabase.errors[table] && !mockSupabase.emptyUpdate) {
-            const matchingIds = new Set(rows.map((row) => row.id));
-            rows = rows.map((row) => matchingIds.has(row.id) ? { ...row, ...updatePayload } : row);
+            const key = table === "people_private" ? "person_id" : "id";
+            const matchingIds = new Set(rows.map((row) => row[key]));
+            rows = rows.map((row) => matchingIds.has(row[key]) ? { ...row, ...updatePayload } : row);
             mockSupabase.tables[table] = (mockSupabase.tables[table] || []).map((row) => (
-              matchingIds.has(row.id) ? { ...row, ...updatePayload } : row
+              matchingIds.has(row[key]) ? { ...row, ...updatePayload } : row
             ));
           }
           if (mockSupabase.emptyUpdate) rows = [];
+        }
+        if (insertPayload) {
+          mockSupabase.inserts.push({ table, filters: [...filters], payload: { ...insertPayload } });
+          if (!mockSupabase.errors[table]) {
+            const insertedRow = { ...insertPayload };
+            mockSupabase.tables[table] = [...(mockSupabase.tables[table] || []), insertedRow];
+            rows = [insertedRow];
+          }
         }
         return { data: mockSupabase.errors[table] ? null : rows, error: mockSupabase.errors[table] || null };
       }
@@ -79,6 +94,7 @@ beforeEach(() => {
   mockSupabase.errors = {};
   mockSupabase.queries = [];
   mockSupabase.updates = [];
+  mockSupabase.inserts = [];
   mockSupabase.updateGate = null;
   mockSupabase.emptyUpdate = false;
   mockSupabase.rpcResults = {};
@@ -296,6 +312,172 @@ describe("ShepherdingWorkspace details", () => {
       const detailQuery = mockSupabase.queries.find((query) => query.table === table && query.filters.some(([column]) => column === "person_id"));
       expect(detailQuery?.filters).toContainEqual(["person_id", "person-1"]);
     }
+  });
+
+  it.each(["admin", "shepherding_member"])("allows %s to edit private data", async (role) => {
+    setDetailFixtures();
+    render(<ShepherdingWorkspace profile={{ ...admin, role }} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("tab", { name: "私人資料" }));
+
+    expect(await screen.findByRole("button", { name: "新增私人資料" })).toBeTruthy();
+  });
+
+  it("keeps private data read-only for general members", async () => {
+    setDetailFixtures({ people_private: [{ person_id: "person-1", phone: "TEST-PRIVATE-PHONE" }] });
+    render(<ShepherdingWorkspace profile={{ id: "member-id", role: "general_member" }} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("tab", { name: "私人資料" }));
+
+    expect(await screen.findByText("電話：TEST-PRIVATE-PHONE")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /編輯私人資料|新增私人資料/ })).toBeNull();
+  });
+
+  it("prefills and updates only allowlisted private fields, then refreshes the detail", async () => {
+    setDetailFixtures({ people_private: [{
+      person_id: "person-1",
+      phone: "TEST-OLD-PHONE",
+      line_id: null,
+      general_notes: "TEST-OLD-NOTE",
+      past_status_notes: null,
+      contact_restrictions: null,
+      source_private_data: { retained: true },
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-02T00:00:00Z",
+    }] });
+    render(<ShepherdingWorkspace profile={admin} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("tab", { name: "私人資料" }));
+    expect(screen.getByText("過往狀態：—")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "編輯私人資料" }));
+
+    expect(screen.getByLabelText("電話").value).toBe("TEST-OLD-PHONE");
+    expect(screen.getByLabelText("LINE").value).toBe("");
+    fireEvent.change(screen.getByLabelText("電話"), { target: { value: "TEST-NEW-PHONE" } });
+    fireEvent.change(screen.getByLabelText("LINE"), { target: { value: "TEST-LINE-ID" } });
+    fireEvent.change(screen.getByLabelText("一般備註"), { target: { value: "TEST-NEW-NOTE" } });
+    fireEvent.click(screen.getByRole("button", { name: "儲存私人資料" }));
+
+    expect(await screen.findByText("電話：TEST-NEW-PHONE")).toBeTruthy();
+    expect(screen.getByText("LINE：TEST-LINE-ID")).toBeTruthy();
+    expect(screen.getByText("私人資料已儲存。")).toBeTruthy();
+    expect(mockSupabase.updates).toHaveLength(1);
+    expect(mockSupabase.updates[0]).toEqual({
+      table: "people_private",
+      filters: [["person_id", "person-1"]],
+      payload: {
+        phone: "TEST-NEW-PHONE",
+        line_id: "TEST-LINE-ID",
+        general_notes: "TEST-NEW-NOTE",
+        past_status_notes: null,
+        contact_restrictions: null,
+      },
+    });
+    expect(mockSupabase.inserts).toHaveLength(0);
+    const payload = mockSupabase.updates[0].payload;
+    expect(Object.keys(payload).sort()).toEqual(["contact_restrictions", "general_notes", "line_id", "past_status_notes", "phone"]);
+    expect(["person_id", "source_private_data", "created_at", "updated_at"].some((field) => Object.hasOwn(payload, field))).toBe(false);
+  });
+
+  it("creates a missing private data row with its person_id and only approved fields", async () => {
+    setDetailFixtures();
+    render(<ShepherdingWorkspace profile={admin} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("tab", { name: "私人資料" }));
+    fireEvent.click(await screen.findByRole("button", { name: "新增私人資料" }));
+    fireEvent.change(screen.getByLabelText("LINE"), { target: { value: "TEST-LINE-ID" } });
+    fireEvent.change(screen.getByLabelText("聯絡限制"), { target: { value: "TEST-CONTACT-LIMIT" } });
+    fireEvent.click(screen.getByRole("button", { name: "儲存私人資料" }));
+
+    expect(await screen.findByText("LINE：TEST-LINE-ID")).toBeTruthy();
+    expect(screen.getByText("聯絡限制：TEST-CONTACT-LIMIT")).toBeTruthy();
+    expect(mockSupabase.updates).toHaveLength(0);
+    expect(mockSupabase.inserts).toHaveLength(1);
+    expect(mockSupabase.inserts[0]).toEqual({
+      table: "people_private",
+      filters: [],
+      payload: {
+        person_id: "person-1",
+        phone: null,
+        line_id: "TEST-LINE-ID",
+        general_notes: null,
+        past_status_notes: null,
+        contact_restrictions: "TEST-CONTACT-LIMIT",
+      },
+    });
+  });
+
+  it("retains private form input after a failed save without exposing database error details", async () => {
+    setDetailFixtures();
+    render(<ShepherdingWorkspace profile={admin} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("tab", { name: "私人資料" }));
+    fireEvent.click(await screen.findByRole("button", { name: "新增私人資料" }));
+    fireEvent.change(screen.getByLabelText("電話"), { target: { value: "TEST-PRIVATE-INPUT" } });
+    mockSupabase.errors.people_private = { message: "RLS_DENIED_TEST_PRIVATE_ERROR" };
+    fireEvent.click(screen.getByRole("button", { name: "儲存私人資料" }));
+
+    expect(await screen.findByText(/儲存失敗，私人資料未更新/)).toBeTruthy();
+    expect(screen.getByLabelText("電話").value).toBe("TEST-PRIVATE-INPUT");
+    expect(screen.queryByText(/RLS_DENIED_TEST_PRIVATE_ERROR|TEST-PRIVATE-INPUT/)).toBeNull();
+    expect(mockSupabase.inserts).toHaveLength(1);
+  });
+
+  it("keeps the form open when an update returns no row", async () => {
+    setDetailFixtures({ people_private: [{ person_id: "person-1", phone: "TEST-OLD-PHONE" }] });
+    render(<ShepherdingWorkspace profile={admin} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("tab", { name: "私人資料" }));
+    fireEvent.click(await screen.findByRole("button", { name: "編輯私人資料" }));
+    fireEvent.change(screen.getByLabelText("電話"), { target: { value: "TEST-RETAINED-PHONE" } });
+    mockSupabase.emptyUpdate = true;
+    fireEvent.click(screen.getByRole("button", { name: "儲存私人資料" }));
+
+    expect(await screen.findByText(/沒有儲存任何資料/)).toBeTruthy();
+    expect(screen.getByLabelText("電話").value).toBe("TEST-RETAINED-PHONE");
+    expect(mockSupabase.updates).toHaveLength(1);
+    expect(mockSupabase.inserts).toHaveLength(0);
+  });
+
+  it("cancels private-data editing without writing to Supabase", async () => {
+    setDetailFixtures();
+    render(<ShepherdingWorkspace profile={admin} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("tab", { name: "私人資料" }));
+    fireEvent.click(await screen.findByRole("button", { name: "新增私人資料" }));
+    fireEvent.change(screen.getByLabelText("電話"), { target: { value: "TEST-CANCELLED" } });
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+
+    expect(await screen.findByText("目前沒有可顯示的私人資料。")).toBeTruthy();
+    expect(mockSupabase.updates).toHaveLength(0);
+    expect(mockSupabase.inserts).toHaveLength(0);
+  });
+
+  it("prevents duplicate private-data submissions while a save is pending", async () => {
+    setDetailFixtures();
+    let releaseUpdate;
+    mockSupabase.updateGate = new Promise((resolve) => { releaseUpdate = resolve; });
+    render(<ShepherdingWorkspace profile={admin} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("tab", { name: "私人資料" }));
+    fireEvent.click(await screen.findByRole("button", { name: "新增私人資料" }));
+    fireEvent.click(screen.getByRole("button", { name: "儲存私人資料" }));
+
+    const savingButton = await screen.findByRole("button", { name: "儲存中…" });
+    expect(savingButton.disabled).toBe(true);
+    fireEvent.click(savingButton);
+    expect(mockSupabase.inserts).toHaveLength(1);
+    expect(mockSupabase.updates).toHaveLength(0);
+    releaseUpdate();
+    expect(await screen.findByText("私人資料已儲存。")).toBeTruthy();
   });
 
   it.each(["admin", "shepherding_member"])("shows the basic-data edit action for %s", async (role) => {

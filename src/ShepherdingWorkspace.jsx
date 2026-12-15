@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "./supabase";
 import {
+  buildPrivateDataInsertPayload,
+  buildPrivateDataPayload,
   buildPersonUpdatePayload,
   filterAndSortPeople,
   PERSON_GENDER_OPTIONS,
@@ -59,6 +61,7 @@ const detailTabs = [
 ];
 
 const personDetailFields = "id, legacy_code, full_name, gender, region_id, congregation, training_term_or_desire, current_stage, current_contact_status, writing_status, responsible_elder_name, responsible_elder_contacted, responsible_elder_contact_date, responsible_elder_feedback, is_active, updated_at";
+const privateDataFields = "person_id, phone, line_id, general_notes, past_status_notes, contact_restrictions";
 
 export default function ShepherdingWorkspace({ profile, onSignOut }) {
   const manager = isManagerRole(profile.role);
@@ -83,6 +86,11 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
   const [personEditError, setPersonEditError] = useState("");
   const [savingPerson, setSavingPerson] = useState(false);
   const savingPersonRef = useRef(false);
+  const [editingPrivateData, setEditingPrivateData] = useState(false);
+  const [privateDataForm, setPrivateDataForm] = useState(null);
+  const [privateDataEditError, setPrivateDataEditError] = useState("");
+  const [savingPrivateData, setSavingPrivateData] = useState(false);
+  const savingPrivateDataRef = useRef(false);
   const [assigneeNames, setAssigneeNames] = useState({});
   const [search, setSearch] = useState("");
   const [regionFilter, setRegionFilter] = useState("");
@@ -208,6 +216,9 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
     setSelected(person);
     if (!preserveTab) setDetailTab("basic");
     setPrivateData(null);
+    setEditingPrivateData(false);
+    setPrivateDataForm(null);
+    setPrivateDataEditError("");
     setAssignments([]);
     setStageHistory([]);
     setInvitations([]);
@@ -305,6 +316,64 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
     setEditingPerson(false);
     setPersonEditForm(null);
     setPersonEditError("");
+  }
+
+  function startPrivateDataEdit() {
+    if (!manager || !selected || detailErrors.private) return;
+    setPrivateDataForm({
+      phone: privateData?.phone ?? "",
+      line_id: privateData?.line_id ?? "",
+      general_notes: privateData?.general_notes ?? "",
+      past_status_notes: privateData?.past_status_notes ?? "",
+      contact_restrictions: privateData?.contact_restrictions ?? "",
+    });
+    setPrivateDataEditError("");
+    setNotice("");
+    setEditingPrivateData(true);
+  }
+
+  function cancelPrivateDataEdit() {
+    if (savingPrivateDataRef.current) return;
+    setEditingPrivateData(false);
+    setPrivateDataForm(null);
+    setPrivateDataEditError("");
+  }
+
+  async function savePrivateDataEdit(event) {
+    event.preventDefault();
+    if (!manager || !selected || detailErrors.private || savingPrivateDataRef.current) return;
+
+    savingPrivateDataRef.current = true;
+    setSavingPrivateData(true);
+    setPrivateDataEditError("");
+    setNotice("");
+    const personId = selected.id;
+    const query = supabase.from("people_private");
+    const request = privateData
+      ? query.update(buildPrivateDataPayload(privateDataForm || {})).eq("person_id", personId)
+      : query.insert(buildPrivateDataInsertPayload(personId, privateDataForm || {}));
+
+    try {
+      const { data, error: saveError } = await request
+        .select(privateDataFields)
+        .maybeSingle();
+
+      if (saveError) throw saveError;
+      if (!data || data.person_id !== personId) {
+        setPrivateDataEditError("沒有儲存任何資料；對象可能已不存在或目前帳號沒有編輯權限。");
+        return;
+      }
+
+      setPrivateData(data);
+      setEditingPrivateData(false);
+      setPrivateDataForm(null);
+      setNotice("私人資料已儲存。");
+    } catch {
+      setPrivateDataEditError("儲存失敗，私人資料未更新。請確認編輯權限或稍後再試。");
+    } finally {
+      savingPrivateDataRef.current = false;
+      setSavingPrivateData(false);
+    }
   }
 
   async function savePersonEdit(event) {
@@ -539,7 +608,7 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
       {tab === "people" && selected && (
         <div className="workspace-detail">
           <div className="workspace-detail-actions">
-            <button className="light" onClick={() => { setEditingPerson(false); setPersonEditForm(null); setSelected(null); }} disabled={savingPerson}>← 返回清單</button>
+            <button className="light" onClick={() => { setEditingPerson(false); setPersonEditForm(null); setEditingPrivateData(false); setPrivateDataForm(null); setSelected(null); }} disabled={savingPerson || savingPrivateData}>← 返回清單</button>
             {manager && !editingPerson && !detailLoading && !detailErrors.basic && <button className="primary" onClick={startPersonEdit}>編輯基本資料</button>}
           </div>
           <div className="workspace-detail-heading"><div><small>{selected.legacy_code || "呼牧對象"}</small><h2>{selected.full_name}</h2><p>{selected.gender || "未設定性別"}｜{selected.congregation || "未設定會所"}</p></div><span className="tag-on">{selected.current_stage || "階段未設定"}</span></div>
@@ -601,10 +670,28 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
                 </article>)}
 
             {!detailLoading && detailTab === "private" && <article className="panel">
-              <h3>私人聯絡資料</h3>
+              <div className="detail-section-heading">
+                <h3>私人聯絡資料</h3>
+                {manager && !editingPrivateData && !detailErrors.private && <button className="primary" onClick={startPrivateDataEdit}>{privateData ? "編輯私人資料" : "新增私人資料"}</button>}
+              </div>
               {detailErrors.private
                 ? <p className="error" role="alert">私人資料無法載入；請確認目前帳號的資料存取權限。</p>
-                : privateData
+                : editingPrivateData && privateDataForm
+                  ? <form className="workspace-form private-data-edit-form" onSubmit={savePrivateDataEdit}>
+                    <div className="workspace-form-grid">
+                      <label>電話<input type="tel" autoComplete="off" value={privateDataForm.phone} onChange={(event) => setPrivateDataForm({ ...privateDataForm, phone: event.target.value })} disabled={savingPrivateData} /></label>
+                      <label>LINE<input autoComplete="off" value={privateDataForm.line_id} onChange={(event) => setPrivateDataForm({ ...privateDataForm, line_id: event.target.value })} disabled={savingPrivateData} /></label>
+                      <label className="wide">一般備註<textarea value={privateDataForm.general_notes} onChange={(event) => setPrivateDataForm({ ...privateDataForm, general_notes: event.target.value })} disabled={savingPrivateData} /></label>
+                      <label className="wide">過往狀態<textarea value={privateDataForm.past_status_notes} onChange={(event) => setPrivateDataForm({ ...privateDataForm, past_status_notes: event.target.value })} disabled={savingPrivateData} /></label>
+                      <label className="wide">聯絡限制<textarea value={privateDataForm.contact_restrictions} onChange={(event) => setPrivateDataForm({ ...privateDataForm, contact_restrictions: event.target.value })} disabled={savingPrivateData} /></label>
+                    </div>
+                    {privateDataEditError && <p className="error" role="alert">{privateDataEditError}</p>}
+                    <div className="form-actions">
+                      <button type="button" className="light" onClick={cancelPrivateDataEdit} disabled={savingPrivateData}>取消</button>
+                      <button type="submit" className="primary" disabled={savingPrivateData}>{savingPrivateData ? "儲存中…" : "儲存私人資料"}</button>
+                    </div>
+                  </form>
+                  : privateData
                   ? <div className="detail-fields">
                     <p>電話：{privateData.phone || "—"}</p>
                     <p>LINE：{privateData.line_id || "—"}</p>
