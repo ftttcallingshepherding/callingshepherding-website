@@ -38,6 +38,19 @@
 - 未來必須在資料庫或受控後端阻止對停用對象新增指派，不能只隱藏前端按鈕。
 - 重新啟用後恢復接受新指派的資格。
 
+## 階段管理規則
+
+以下是已確認產品規則，後端與 UI 尚待開發：
+
+- `current_stage` 是自由文字，不建立未經確認的正式階段清單；可提供目前可見的既有值作建議。
+- 變更原因必填且不得只有空白；一般變更不可清空階段。原階段為 `NULL` 時可首次設定，歷史的前階段保持 `NULL`。
+- 新舊階段相同時不建立歷史紀錄。
+- 僅管理員及呼牧組學員可變更。一般學員只能依既有對象 RLS 查看其有權存取對象的階段與歷史。
+- 一般管理介面不得直接寫入 `person_stage_history`；由受控後端從資料庫的 OLD/NEW、`auth.uid()` 與資料庫時間建立完整歷史。
+- 階段與歷史必須原子提交；history 寫入失敗就回滾階段更新。沿用既有 SELECT RLS，不擴大資料讀取範圍。
+
+目前資料庫仍有 manager-only 的 history INSERT policy 與 authenticated INSERT grant。此政策可以阻擋一般學員直接新增，但不能單獨保證 manager 建立的紀錄必定對應真實階段變更。後端 migration 必須以受控 RPC/trigger 取代直接寫入路徑、保護操作者與前後值；不得只依賴隱藏前端按鈕。設計比較與建議見 [DATABASE.md](DATABASE.md)。
+
 ## Supabase keys 與環境
 
 - VITE_SUPABASE_URL 和 VITE_SUPABASE_PUBLISHABLE_KEY 可作為瀏覽器 client 設定；publishable key 不是資料授權機制，RLS 仍是必要控制。

@@ -56,3 +56,11 @@
 - 新增/更新 payload 均由欄位 allowlist 組成；不送出 `source_private_data`、`created_at` 或 `updated_at`，更新時間由現有資料庫 trigger 維護。僅在取得對應 person_id 的成功資料列後更新畫面。
 - 新增 mock 測試涵蓋角色、既有資料更新、缺列新增、欄位 allowlist、錯誤保留輸入、取消及重複送出；這些測試不驗證真實 RLS 或資料庫整合。
 - 未修改資料庫、RLS、trigger、RPC、Edge Functions、正式資料、Secrets 或部署設定；未使用瀏覽器執行寫入。
+
+## 2026-12-15 — 階段管理規則與 Migration 歷史復原
+
+- 記錄階段自由文字、原因必填、不得清空、首次設定、相同階段 no-op、角色、history 欄位、原子性及保留 SELECT RLS 等已確認產品規則。
+- 比較階段管理後端方案，文件建議 SECURITY INVOKER RPC 搭配受控 trigger；尚未建立/部署 RPC、trigger、grant 或 policy。
+- npx Supabase CLI 3.6.0 config validate 通過，設定仍為 `supabase/config.jsonc`。CLI migration fetch 因本機未登入 Supabase 而失敗；之後以 Supabase MCP 唯讀讀取 migration ledger 取得完整 SQL statements，還原 7 個對應 migration 檔並比對版本/名稱。
+- 七個原始 migration 檔不等同完整空白資料庫 baseline；無 Docker/Staging，未執行 migration replay、pgTAP 或 RLS 整合測試。
+- 僅修改文件及新增本機歷史 migration source；沒有讀取業務資料列，沒有修改正式 schema、migration history、RLS、RPC、trigger、資料列、Secrets、Edge Functions 或部署。

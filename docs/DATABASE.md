@@ -7,9 +7,10 @@
 - Supabase MCP 找到名稱相符的專案，狀態為 ACTIVE_HEALTHY。
 - 目前 MCP project listing 只顯示這個相符專案，沒有確認到獨立測試專案。
 - MCP 回報 public schema 的 11 張資料表均啟用 RLS。
-- 此 repository 沒有 supabase/config.toml、supabase/migrations、seed 或 Edge Function 原始碼。
-- 遠端資料庫 migration history 有 7 筆記錄；本機沒有相應 SQL 檔可供重播或比對。先完成 migration reconciliation，再建立 schema 變更。
-- 本機已建立 `supabase/config.jsonc`、`supabase/functions/` 及 Deno 檢查設定。CLI 設定驗證成功；未登入/連結專案、未啟動 Docker、未執行 migration。
+- 此 repository 使用 `supabase/config.jsonc`，沒有 `supabase/config.toml`；四支 Edge Function 原始碼在 `supabase/functions/`。
+- 遠端 migration history 有 7 筆記錄。2026-12-15 已從唯讀 migration ledger 取回其完整 `statements`，還原為 `supabase/migrations/*.sql` 七個原始 migration 檔；未修改遠端。
+- 這 7 筆是已記錄的增量 migration，不包含完整初始 schema baseline，不能單獨視為可從空白資料庫重建正式 schema 的完整歷史。
+- 本機已建立 `supabase/config.jsonc`、`supabase/functions/` 及 Deno 檢查設定。CLI config validate 通過；目前無 Docker、未確認獨立測試專案，未執行 migration。
 - 遠端版本為 PostgreSQL 17.x；本機 CLI 設定指定 major version 17。seed 預設關閉，避免 reset 時載入未審核資料。
 
 遠端 migration history 中可見的名稱包括：
@@ -23,6 +24,8 @@
 - repair_private_authorization_helper_references
 
 這些名稱只表示遠端 migration 記錄，不代表本機有相同內容。不得根據名稱自行重建 migration。
+
+2026-12-15 已將上列 7 筆的遠端原始 `statements` 還原至同版本、同名稱的 migration 檔。CLI `migration fetch` 指令本身因本機未登入而未能完成；還原使用 Supabase MCP 對 `supabase_migrations.schema_migrations` 的唯讀查詢。這些 migration 檔是 ledger 所保存的 SQL statements，不是依目前 schema 重新生成的 snapshot。完整狀態與限制見 [MIGRATIONS.md](MIGRATIONS.md)。
 
 ## 目前唯讀目錄盤點
 
@@ -123,6 +126,29 @@ Supabase MCP 回報的部署函式：
 四個函式 `index.ts` 均已完整從 MCP 擷取納入 `supabase/functions/`。目前 Git 原始碼的基準即本次擷取內容（student-login 僅將原有輸入正規化/檢查抽成共用 helper，規則不變）；部署版本仍是原版本，沒有執行部署。正式部署前必須再核對 MCP 版本和差異。
 
 functions 使用的 Supabase 環境變數名稱是 `SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEYS`、`SUPABASE_SECRET_KEYS`；只記錄名稱，未讀取/保存值。Secret key 僅能供 Edge Function server-side client 使用。
+
+## 呼牧對象階段管理：已確認產品規則
+
+以下產品規則已確認；後端及 UI 尚未實作：
+
+1. `people.current_stage` 保留 nullable `text`，使用自由文字，不新增 enum 或自行制定正式階段清單。介面可對目前可見的既有階段提供建議值。
+2. 階段變更原因必填；空字串或只有空白不接受。
+3. 一般階段變更不可清空 `current_stage`。若舊值為 `NULL`，允許首次設定，history 的 `previous_stage` 記錄 `NULL`。
+4. 新階段與舊階段相同時不建立重複歷史。判斷應在資料庫交易內進行，而非只靠前端比較。
+5. 僅管理員及呼牧組學員可變更；一般學員依既有 `can_access_person(person_id)` SELECT 規則查看授權對象的階段與歷史。
+6. 一般管理介面不得直接 INSERT、UPDATE 或 DELETE `person_stage_history`。history 必須由受控後端操作建立，至少保存真實 `previous_stage`、`new_stage`、必填 `change_reason`、登入操作者 `changed_by` 及資料庫時間 `changed_at`。
+7. `people.current_stage` 更新與 history 建立必須在同一交易。歷史寫入失敗時，階段更新一併回滾。
+8. 保留現有 `people` 和 `person_stage_history` SELECT RLS，不擴張一般學員資料範圍。
+
+### 待實作後端方案
+
+建議採 `SECURITY INVOKER` RPC + 受控 trigger。RPC 以 `auth.uid()` 確認登入，並呼叫 `private.can_manage_shepherding()` 確認管理角色；更新 `people.current_stage` 時仍經過既有 people RLS。RPC 驗證自由文字階段及非空原因，將原因設為交易區域內的操作上下文，然後只更新指定 person。此上下文只傳遞原因，不可作為身份或授權依據；trigger 仍須自行確認 `auth.uid()` 及管理 helper。trigger 僅在 `OLD.current_stage IS DISTINCT FROM NEW.current_stage` 時，使用資料庫的 OLD/NEW、`auth.uid()` 和 `now()` 建立 history。若無受控原因上下文，trigger 應拒絕階段更新，避免直接 table update 繞過記錄。
+
+為避免偽造，migration 需撤銷 API role 對 history 的直接 INSERT/UPDATE/DELETE，保留 SELECT；必要時由極窄的 `SECURITY DEFINER` trigger 只負責插入 history，並在函式內再次確認 `auth.uid()` 與 `private.can_manage_shepherding()`。固定空 `search_path`、schema-qualified 物件、不得接收 caller 提供的 previous stage/actor/time，並限制函式執行權限。同步檢查既有 API role `TRUNCATE` grants，因其不受 RLS 保護。
+
+另一方案是單一 `SECURITY DEFINER` RPC 作唯一入口。它可以鎖定對象、驗證角色、更新與新增歷史並提供原子性，但會繞過 RLS，須手動重做全部對象與身份授權；同時還需撤銷一般 table stage UPDATE，否則可繞過 RPC。相較之下，invoker RPC 搭配單一用途 trigger 可保留 people RLS，限制提升權限的範圍，因此優先建議此方案。兩方案都必須在隔離資料庫驗證，不可直接套用正式環境。
+
+RPC 應在交易中鎖定目前對象列後比較階段；並行變更會序列化，後一筆以先一筆已提交的新階段作 `previous_stage`。history trigger 的 INSERT 與 UPDATE 共用資料庫交易，任何錯誤均應使整筆呼叫回滾。EXECUTE 只授予 `authenticated` 並在 RPC 內再次檢查管理角色；history table 保留 SELECT policy，不讓 API roles 直接寫入。上述均為設計，尚未建立 RPC、trigger、grant 或 policy。
 
 ## Migration 流程要求
 

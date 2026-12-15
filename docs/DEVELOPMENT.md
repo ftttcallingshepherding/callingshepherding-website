@@ -55,11 +55,18 @@ npm run test 啟動 Vitest watch mode；npm run test:run 執行一次並以退�
 
 ## Supabase 無 Docker 開發模式
 
-- `supabase/config.jsonc` 為 CLI 本機設定，已確認 `supabase config validate` 通過；目前沒有匯入完整 schema baseline 或 migration SQL。
+- `supabase/config.jsonc` 是目前 CLI 設定格式；不需轉成 TOML。Supabase CLI 3.1+ 可讀 JSONC、3.2+ 支援 `config validate`。本機 `supabase` executable 不在 PATH；本次透過 npx 執行 CLI 3.6.0，並以 `npx --yes supabase@3.6.0 config validate --workdir .` 驗證成功。未加 `--resolve-env`，因此未讀取環境變數值或 secrets。
+- 正式 migration history 的 7 份原始 statements 已從遠端 migration ledger 以唯讀 MCP 查詢還原至 `supabase/migrations/`。CLI `migration fetch --remote=<project-ref>` help 已確認命令用途，但本機未登入 Supabase，故 CLI fetch 因缺少登入 token 失敗；沒有執行 `db pull`、`db push`、`migration repair` 或遠端 migration。還原內容與遠端版本/名稱逐一核對。七份 migration 仍不是完整初始 schema baseline。
 - 目前 Edge unit tests 僅測試抽離的輸入正規化/驗證邏輯，不是 Edge runtime、Supabase Auth 或資料庫整合測試。
 - 沒有 Docker Desktop 時，不執行 `supabase start`、`supabase db reset` 或任何需要本機 Postgres/Edge Runtime 的命令。勿改用正式 Supabase 專案代替。
 - 每個本機 Web API 寫入測試都必須確認 `.env.local` 指向獨立測試專案；目前尚未確認此專案存在，所以只執行 mock/純函式測試。
 - pgTAP / RLS 測試規格見 [tests README](../supabase/tests/README.md)。尚未執行的 schema/RLS 測試不得標示為通過。
+
+### 隔離資料庫建議
+
+- Docker Desktop 值得用於本機 migration replay、Postgres/pgTAP 與 RLS 測試，能避免測試指向正式環境；本機目前尚未安裝，本次未安裝或啟動 Docker。
+- Supabase Staging 專案值得用於 Auth、Data API/RLS、Edge Runtime 等雲端整合驗證，應只載入合成測試資料並使用獨立 secrets。建立前由專案負責人確認方案/費用與維護責任；本次沒有建立專案。
+- 建議流程：先以本機 Docker replay migration 與 pgTAP；再把同一組 migrations 部署到隔離 staging，驗證 Auth、RPC、RLS 和 Edge Functions；最後 PR review。正式資料庫只在另行核准後套用，不能當測試目標。
 
 ## Git 流程
 
