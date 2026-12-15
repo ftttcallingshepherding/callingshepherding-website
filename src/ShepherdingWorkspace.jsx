@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "./supabase";
-import { filterAndSortPeople } from "./workspaceUtils";
+import {
+  buildPersonUpdatePayload,
+  filterAndSortPeople,
+  PERSON_GENDER_OPTIONS,
+  validatePersonEditForm,
+} from "./workspaceUtils";
 
 export const isManagerRole = (role) => role === "admin" || role === "shepherding_member";
 
@@ -53,6 +58,8 @@ const detailTabs = [
   ["weekly", "每週紀錄"],
 ];
 
+const personDetailFields = "id, legacy_code, full_name, gender, region_id, congregation, training_term_or_desire, current_stage, current_contact_status, writing_status, responsible_elder_name, responsible_elder_contacted, responsible_elder_contact_date, responsible_elder_feedback, is_active, updated_at";
+
 export default function ShepherdingWorkspace({ profile, onSignOut }) {
   const manager = isManagerRole(profile.role);
   const [tab, setTab] = useState("people");
@@ -71,6 +78,11 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailErrors, setDetailErrors] = useState({});
   const [detailActors, setDetailActors] = useState({});
+  const [editingPerson, setEditingPerson] = useState(false);
+  const [personEditForm, setPersonEditForm] = useState(null);
+  const [personEditError, setPersonEditError] = useState("");
+  const [savingPerson, setSavingPerson] = useState(false);
+  const savingPersonRef = useRef(false);
   const [assigneeNames, setAssigneeNames] = useState({});
   const [search, setSearch] = useState("");
   const [regionFilter, setRegionFilter] = useState("");
@@ -205,7 +217,8 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
     setDetailLoading(true);
 
     try {
-      const [privateResult, assignmentResult, stageResult, invitationResult, weeklyResult] = await Promise.all([
+      const [personResult, privateResult, assignmentResult, stageResult, invitationResult, weeklyResult] = await Promise.all([
+        supabase.from("people").select(personDetailFields).eq("id", person.id).maybeSingle(),
         supabase.from("people_private").select("phone, line_id, general_notes, past_status_notes, contact_restrictions").eq("person_id", person.id).maybeSingle(),
         supabase.from("shepherding_assignments").select("id, person_id, student_user_id, assignment_type, assigned_by, assigned_at, ended_at, is_active, notes, created_at, updated_at").eq("person_id", person.id).order("assigned_at", { ascending: false }),
         supabase.from("person_stage_history").select("id, previous_stage, new_stage, change_reason, changed_by, changed_at").eq("person_id", person.id).order("changed_at", { ascending: false }),
@@ -214,6 +227,7 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
       ]);
 
       const results = {
+        basic: personResult,
         private: privateResult,
         assignments: assignmentResult,
         stages: stageResult,
@@ -224,8 +238,10 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
       for (const [section, result] of Object.entries(results)) {
         if (result.error) nextErrors[section] = true;
       }
+      if (!personResult.error && !personResult.data) nextErrors.basic = true;
 
       setDetailErrors(nextErrors);
+      if (!personResult.error && personResult.data) setSelected(personResult.data);
       if (!privateResult.error) setPrivateData(privateResult.data);
       if (!assignmentResult.error) setAssignments(assignmentResult.data || []);
       if (!stageResult.error) setStageHistory(stageResult.data || []);
@@ -259,6 +275,81 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
       setDetailErrors({ detail: true });
     } finally {
       setDetailLoading(false);
+    }
+  }
+
+  function startPersonEdit() {
+    if (!manager || !selected) return;
+    setPersonEditForm({
+      full_name: selected.full_name || "",
+      gender: selected.gender || "",
+      congregation: selected.congregation || "",
+      training_term_or_desire: selected.training_term_or_desire || "",
+      current_contact_status: selected.current_contact_status || "",
+      writing_status: selected.writing_status || "",
+      responsible_elder_name: selected.responsible_elder_name || "",
+      responsible_elder_contacted: selected.responsible_elder_contacted == null
+        ? ""
+        : String(selected.responsible_elder_contacted),
+      responsible_elder_contact_date: selected.responsible_elder_contact_date || "",
+      responsible_elder_feedback: selected.responsible_elder_feedback || "",
+    });
+    setPersonEditError("");
+    setNotice("");
+    setDetailTab("basic");
+    setEditingPerson(true);
+  }
+
+  function cancelPersonEdit() {
+    if (savingPersonRef.current) return;
+    setEditingPerson(false);
+    setPersonEditForm(null);
+    setPersonEditError("");
+  }
+
+  async function savePersonEdit(event) {
+    event.preventDefault();
+    if (!manager || !selected || savingPersonRef.current) return;
+
+    const validationError = validatePersonEditForm(personEditForm || {});
+    if (validationError) {
+      setPersonEditError(validationError);
+      return;
+    }
+
+    savingPersonRef.current = true;
+    setSavingPerson(true);
+    setPersonEditError("");
+    setNotice("");
+    const personId = selected.id;
+    const payload = buildPersonUpdatePayload(personEditForm);
+
+    try {
+      const { data, error: updateError } = await supabase
+        .from("people")
+        .update(payload)
+        .eq("id", personId)
+        .select(personDetailFields)
+        .maybeSingle();
+
+      if (updateError) throw updateError;
+      if (!data) {
+        setPersonEditError("沒有更新任何資料；對象可能已不存在或目前帳號沒有編輯權限。");
+        return;
+      }
+
+      setSelected(data);
+      setPeople((current) => current.map((person) => (
+        person.id === personId ? { ...person, ...data } : person
+      )));
+      setEditingPerson(false);
+      setPersonEditForm(null);
+      setNotice("基本資料已儲存。");
+    } catch {
+      setPersonEditError("儲存失敗，資料未更新。請確認編輯權限或稍後再試。");
+    } finally {
+      savingPersonRef.current = false;
+      setSavingPerson(false);
     }
   }
 
@@ -447,7 +538,10 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
 
       {tab === "people" && selected && (
         <div className="workspace-detail">
-          <button className="light" onClick={() => setSelected(null)}>← 返回清單</button>
+          <div className="workspace-detail-actions">
+            <button className="light" onClick={() => { setEditingPerson(false); setPersonEditForm(null); setSelected(null); }} disabled={savingPerson}>← 返回清單</button>
+            {manager && !editingPerson && !detailLoading && !detailErrors.basic && <button className="primary" onClick={startPersonEdit}>編輯基本資料</button>}
+          </div>
           <div className="workspace-detail-heading"><div><small>{selected.legacy_code || "呼牧對象"}</small><h2>{selected.full_name}</h2><p>{selected.gender || "未設定性別"}｜{selected.congregation || "未設定會所"}</p></div><span className="tag-on">{selected.current_stage || "階段未設定"}</span></div>
           <div className="workspace-detail-tabs" role="tablist" aria-label={`${selected.full_name}詳細資料`}>
             {detailTabs.map(([key, label]) => <button
@@ -465,20 +559,46 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
             {detailLoading && <p className="hint" role="status">正在載入對象詳細資料…</p>}
             {!detailLoading && detailErrors.detail && <p className="error" role="alert">詳細資料載入失敗，請稍後重新開啟。</p>}
 
-            {!detailLoading && detailTab === "basic" && <article className="panel">
-              <h3>基本資料</h3>
-              <p>姓名：{selected.full_name}</p>
-              <p>編號：{selected.legacy_code || "—"}</p>
-              <p>性別：{selected.gender || "—"}</p>
-              <p>地區：{regions.find((region) => region.id === selected.region_id)?.name || "未設定"}</p>
-              <p>會所：{selected.congregation || "—"}</p>
-              <p>預計期別／心願：{selected.training_term_or_desire || "—"}</p>
-              <p>目前階段：{selected.current_stage || "未設定"}</p>
-              <p>目前接觸狀態：{selected.current_contact_status || "未設定"}</p>
-              <p>負責長老：{selected.responsible_elder_name || "—"}</p>
-              <p>長老是否已聯絡：{selected.responsible_elder_contacted == null ? "—" : selected.responsible_elder_contacted ? "是" : "否"}</p>
-              <p>對象狀態：{selected.is_active ? "啟用中" : "已停用"}</p>
-            </article>}
+            {!detailLoading && detailTab === "basic" && (detailErrors.basic
+              ? <p className="error" role="alert">基本資料無法載入，請稍後返回清單並重新開啟。</p>
+              : editingPerson && personEditForm
+                ? <form className="workspace-form person-edit-form" onSubmit={savePersonEdit}>
+                  <h3>編輯基本資料</h3>
+                  <div className="workspace-form-grid">
+                    <label>姓名<input required value={personEditForm.full_name} onChange={(event) => setPersonEditForm({ ...personEditForm, full_name: event.target.value })} disabled={savingPerson} /></label>
+                    <label>性別<select value={personEditForm.gender} onChange={(event) => setPersonEditForm({ ...personEditForm, gender: event.target.value })} disabled={savingPerson}><option value="">未設定</option>{PERSON_GENDER_OPTIONS.map((gender) => <option key={gender} value={gender}>{gender}</option>)}</select></label>
+                    <label>會所<input value={personEditForm.congregation} onChange={(event) => setPersonEditForm({ ...personEditForm, congregation: event.target.value })} disabled={savingPerson} /></label>
+                    <label>期別／心願<input value={personEditForm.training_term_or_desire} onChange={(event) => setPersonEditForm({ ...personEditForm, training_term_or_desire: event.target.value })} disabled={savingPerson} /></label>
+                    <label>目前接觸狀態<input value={personEditForm.current_contact_status} onChange={(event) => setPersonEditForm({ ...personEditForm, current_contact_status: event.target.value })} disabled={savingPerson} /></label>
+                    <label>書寫狀態<input value={personEditForm.writing_status} onChange={(event) => setPersonEditForm({ ...personEditForm, writing_status: event.target.value })} disabled={savingPerson} /></label>
+                    <label>負責長老<input value={personEditForm.responsible_elder_name} onChange={(event) => setPersonEditForm({ ...personEditForm, responsible_elder_name: event.target.value })} disabled={savingPerson} /></label>
+                    <label>長老是否已聯絡<select value={personEditForm.responsible_elder_contacted} onChange={(event) => setPersonEditForm({ ...personEditForm, responsible_elder_contacted: event.target.value })} disabled={savingPerson}><option value="">未設定</option><option value="true">是</option><option value="false">否</option></select></label>
+                    <label>長老聯絡日期<input type="date" value={personEditForm.responsible_elder_contact_date} onChange={(event) => setPersonEditForm({ ...personEditForm, responsible_elder_contact_date: event.target.value })} disabled={savingPerson} /></label>
+                    <label className="wide">長老回饋<textarea value={personEditForm.responsible_elder_feedback} onChange={(event) => setPersonEditForm({ ...personEditForm, responsible_elder_feedback: event.target.value })} disabled={savingPerson} /></label>
+                  </div>
+                  {personEditError && <p className="error" role="alert">{personEditError}</p>}
+                  <div className="form-actions">
+                    <button type="button" className="light" onClick={cancelPersonEdit} disabled={savingPerson}>取消</button>
+                    <button type="submit" className="primary" disabled={savingPerson}>{savingPerson ? "儲存中…" : "儲存基本資料"}</button>
+                  </div>
+                </form>
+                : <article className="panel">
+                  <h3>基本資料</h3>
+                  <p>姓名：{selected.full_name}</p>
+                  <p>編號：{selected.legacy_code || "—"}</p>
+                  <p>性別：{selected.gender || "—"}</p>
+                  <p>地區：{regions.find((region) => region.id === selected.region_id)?.name || "未設定"}</p>
+                  <p>會所：{selected.congregation || "—"}</p>
+                  <p>預計期別／心願：{selected.training_term_or_desire || "—"}</p>
+                  <p>目前階段：{selected.current_stage || "未設定"}</p>
+                  <p>目前接觸狀態：{selected.current_contact_status || "未設定"}</p>
+                  <p>書寫狀態：{selected.writing_status || "—"}</p>
+                  <p>負責長老：{selected.responsible_elder_name || "—"}</p>
+                  <p>長老是否已聯絡：{selected.responsible_elder_contacted == null ? "—" : selected.responsible_elder_contacted ? "是" : "否"}</p>
+                  <p>長老聯絡日期：{formatDate(selected.responsible_elder_contact_date)}</p>
+                  <p>長老回饋：{selected.responsible_elder_feedback || "—"}</p>
+                  <p>對象狀態：{selected.is_active ? "啟用中" : "已停用"}</p>
+                </article>)}
 
             {!detailLoading && detailTab === "private" && <article className="panel">
               <h3>私人聯絡資料</h3>

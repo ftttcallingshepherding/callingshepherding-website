@@ -6,6 +6,9 @@ const mockSupabase = vi.hoisted(() => ({
   tables: {},
   errors: {},
   queries: [],
+  updates: [],
+  updateGate: null,
+  emptyUpdate: false,
   rpcResults: {},
   rpcCalls: [],
 }));
@@ -15,8 +18,13 @@ vi.mock("../src/supabase", () => ({
     from: (table) => {
       const filters = [];
       const includes = [];
+      let updatePayload = null;
       const query = {
         select: () => query,
+        update: (payload) => {
+          updatePayload = payload;
+          return query;
+        },
         eq: (column, value) => {
           filters.push([column, value]);
           return query;
@@ -26,21 +34,33 @@ vi.mock("../src/supabase", () => ({
           return query;
         },
         order: () => query,
-        maybeSingle: () => {
-          const result = resolveQuery();
-          return Promise.resolve({ ...result, data: result.data?.[0] || null });
+        maybeSingle: async () => {
+          const result = await resolveQuery();
+          return { ...result, data: result.data?.[0] || null };
         },
-        then: (resolve, reject) => Promise.resolve(resolveQuery()).then(resolve, reject),
+        then: (resolve, reject) => resolveQuery().then(resolve, reject),
       };
 
-      function resolveQuery() {
-        mockSupabase.queries.push({ table, filters: [...filters], includes: [...includes] });
+      async function resolveQuery() {
+        mockSupabase.queries.push({ table, filters: [...filters], includes: [...includes], isUpdate: Boolean(updatePayload) });
         let rows = [...(mockSupabase.tables[table] || [])];
         for (const [column, value] of filters) {
           rows = rows.filter((row) => row[column] === value);
         }
         for (const [column, values] of includes) {
           rows = rows.filter((row) => values.includes(row[column]));
+        }
+        if (updatePayload) {
+          mockSupabase.updates.push({ table, filters: [...filters], payload: { ...updatePayload } });
+          if (mockSupabase.updateGate) await mockSupabase.updateGate;
+          if (!mockSupabase.errors[table] && !mockSupabase.emptyUpdate) {
+            const matchingIds = new Set(rows.map((row) => row.id));
+            rows = rows.map((row) => matchingIds.has(row.id) ? { ...row, ...updatePayload } : row);
+            mockSupabase.tables[table] = (mockSupabase.tables[table] || []).map((row) => (
+              matchingIds.has(row.id) ? { ...row, ...updatePayload } : row
+            ));
+          }
+          if (mockSupabase.emptyUpdate) rows = [];
         }
         return { data: mockSupabase.errors[table] ? null : rows, error: mockSupabase.errors[table] || null };
       }
@@ -58,6 +78,9 @@ beforeEach(() => {
   mockSupabase.tables = {};
   mockSupabase.errors = {};
   mockSupabase.queries = [];
+  mockSupabase.updates = [];
+  mockSupabase.updateGate = null;
+  mockSupabase.emptyUpdate = false;
   mockSupabase.rpcResults = {};
   mockSupabase.rpcCalls = [];
 });
@@ -74,8 +97,11 @@ function setDetailFixtures(overrides = {}) {
       training_term_or_desire: "穩定聚會",
       current_stage: "初次接觸",
       current_contact_status: "已聯絡",
+      writing_status: "尚未書寫",
       responsible_elder_name: "負責長老",
       responsible_elder_contacted: true,
+      responsible_elder_contact_date: "2026-12-09",
+      responsible_elder_feedback: "測試回饋",
       is_active: true,
       updated_at: "2026-12-10T00:00:00Z",
     }],
@@ -270,6 +296,141 @@ describe("ShepherdingWorkspace details", () => {
       const detailQuery = mockSupabase.queries.find((query) => query.table === table && query.filters.some(([column]) => column === "person_id"));
       expect(detailQuery?.filters).toContainEqual(["person_id", "person-1"]);
     }
+  });
+
+  it.each(["admin", "shepherding_member"])("shows the basic-data edit action for %s", async (role) => {
+    setDetailFixtures();
+    render(<ShepherdingWorkspace profile={{ ...admin, role }} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    expect(await screen.findByRole("button", { name: "編輯基本資料" })).toBeTruthy();
+  });
+
+  it("keeps basic-data editing unavailable to general members", async () => {
+    setDetailFixtures();
+    render(<ShepherdingWorkspace profile={{ id: "member-id", role: "general_member", display_name: "學員" }} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    expect(await screen.findByText(/姓名：林小安/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "編輯基本資料" })).toBeNull();
+  });
+
+  it("prefills fields, submits only the approved payload, and updates detail and list after success", async () => {
+    setDetailFixtures();
+    render(<ShepherdingWorkspace profile={admin} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("button", { name: "編輯基本資料" }));
+
+    expect(screen.getByLabelText("姓名").value).toBe("林小安");
+    expect(screen.getByLabelText("性別").value).toBe("姊妹");
+    expect(screen.getByLabelText("目前接觸狀態").value).toBe("已聯絡");
+    expect(screen.getByLabelText("書寫狀態").value).toBe("尚未書寫");
+    expect(screen.getByLabelText("長老是否已聯絡").value).toBe("true");
+    expect(screen.getByLabelText("長老聯絡日期").value).toBe("2026-12-09");
+
+    fireEvent.change(screen.getByLabelText("姓名"), { target: { value: "林小安新名字" } });
+    fireEvent.change(screen.getByLabelText("性別"), { target: { value: "未提供" } });
+    fireEvent.change(screen.getByLabelText("會所"), { target: { value: "新會所" } });
+    fireEvent.change(screen.getByLabelText("期別／心願"), { target: { value: "訓練二期" } });
+    fireEvent.change(screen.getByLabelText("目前接觸狀態"), { target: { value: "待回覆" } });
+    fireEvent.change(screen.getByLabelText("書寫狀態"), { target: { value: "已完成" } });
+    fireEvent.change(screen.getByLabelText("負責長老"), { target: { value: "新長老" } });
+    fireEvent.change(screen.getByLabelText("長老是否已聯絡"), { target: { value: "false" } });
+    fireEvent.change(screen.getByLabelText("長老聯絡日期"), { target: { value: "2026-12-12" } });
+    fireEvent.change(screen.getByLabelText("長老回饋"), { target: { value: "已完成聯絡" } });
+    fireEvent.click(screen.getByRole("button", { name: "儲存基本資料" }));
+
+    expect(await screen.findByText(/姓名：林小安新名字/)).toBeTruthy();
+    expect(screen.getByText("基本資料已儲存。")).toBeTruthy();
+    expect(mockSupabase.updates).toHaveLength(1);
+    expect(mockSupabase.updates[0]).toEqual({
+      table: "people",
+      filters: [["id", "person-1"]],
+      payload: {
+        full_name: "林小安新名字",
+        gender: "未提供",
+        congregation: "新會所",
+        training_term_or_desire: "訓練二期",
+        current_contact_status: "待回覆",
+        writing_status: "已完成",
+        responsible_elder_name: "新長老",
+        responsible_elder_contacted: false,
+        responsible_elder_contact_date: "2026-12-12",
+        responsible_elder_feedback: "已完成聯絡",
+      },
+    });
+
+    const forbiddenFields = ["id", "region_id", "legacy_code", "current_stage", "is_active", "created_by", "created_at", "updated_at", "source_workbook", "source_sheet", "source_row_number", "home_meeting_invitation", "graduation_meeting_invitation"];
+    expect(forbiddenFields.some((field) => Object.hasOwn(mockSupabase.updates[0].payload, field))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /返回清單/ }));
+    expect(await screen.findByRole("button", { name: /林小安新名字/ })).toBeTruthy();
+  });
+
+  it("cancels without writing and validates a non-empty trimmed name", async () => {
+    setDetailFixtures();
+    render(<ShepherdingWorkspace profile={admin} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("button", { name: "編輯基本資料" }));
+    fireEvent.change(screen.getByLabelText("姓名"), { target: { value: "   " } });
+    fireEvent.submit(screen.getByRole("button", { name: "儲存基本資料" }).closest("form"));
+    expect(await screen.findByText("請輸入姓名。")).toBeTruthy();
+    expect(mockSupabase.updates).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(await screen.findByText(/姓名：林小安/)).toBeTruthy();
+    expect(mockSupabase.updates).toHaveLength(0);
+  });
+
+  it("keeps form input when RLS rejects the update and displays no raw database error", async () => {
+    setDetailFixtures();
+    render(<ShepherdingWorkspace profile={admin} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("button", { name: "編輯基本資料" }));
+    fireEvent.change(screen.getByLabelText("姓名"), { target: { value: "保留輸入" } });
+    mockSupabase.errors.people = { message: "RLS_DENIED_PRIVATE_TEST_VALUE" };
+    fireEvent.click(screen.getByRole("button", { name: "儲存基本資料" }));
+
+    expect(await screen.findByText(/儲存失敗，資料未更新/)).toBeTruthy();
+    expect(screen.getByLabelText("姓名").value).toBe("保留輸入");
+    expect(screen.queryByText(/RLS_DENIED_PRIVATE_TEST_VALUE/)).toBeNull();
+    expect(mockSupabase.updates).toHaveLength(1);
+  });
+
+  it("handles an update filtered out by RLS without closing or clearing the form", async () => {
+    setDetailFixtures();
+    mockSupabase.emptyUpdate = true;
+    render(<ShepherdingWorkspace profile={admin} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("button", { name: "編輯基本資料" }));
+    fireEvent.change(screen.getByLabelText("姓名"), { target: { value: "未更新" } });
+    fireEvent.click(screen.getByRole("button", { name: "儲存基本資料" }));
+
+    expect(await screen.findByText(/沒有更新任何資料/)).toBeTruthy();
+    expect(screen.getByLabelText("姓名").value).toBe("未更新");
+    expect(mockSupabase.updates).toHaveLength(1);
+  });
+
+  it("disables repeated submissions while an update is pending", async () => {
+    setDetailFixtures();
+    let releaseUpdate;
+    mockSupabase.updateGate = new Promise((resolve) => { releaseUpdate = resolve; });
+    render(<ShepherdingWorkspace profile={admin} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("button", { name: "編輯基本資料" }));
+    fireEvent.click(screen.getByRole("button", { name: "儲存基本資料" }));
+
+    const savingButton = await screen.findByRole("button", { name: "儲存中…" });
+    expect(savingButton.disabled).toBe(true);
+    fireEvent.click(savingButton);
+    expect(mockSupabase.updates).toHaveLength(1);
+
+    releaseUpdate();
+    expect(await screen.findByText("基本資料已儲存。")).toBeTruthy();
   });
 });
 

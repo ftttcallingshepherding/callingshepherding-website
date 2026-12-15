@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  buildPersonUpdatePayload,
+  PERSON_EDITABLE_FIELDS,
+  validatePersonEditForm,
+} from "../src/workspaceUtils";
+import {
   formatCreator,
   formatDate,
   formatTimestamp,
@@ -69,5 +74,54 @@ describe("formatCreator", () => {
   it("handles missing creators and names", () => {
     expect(formatCreator(null)).toBe("未知建立者");
     expect(formatCreator({ role: "general_member" })).toBe("未設定姓名");
+  });
+});
+
+describe("person basic-data edit helpers", () => {
+  it("builds an explicit allowlisted update payload and maps blank optional values to null", () => {
+    const payload = buildPersonUpdatePayload({
+      full_name: "  呼牧對象  ",
+      gender: "",
+      congregation: " ",
+      training_term_or_desire: "期別",
+      current_contact_status: "狀態",
+      writing_status: "",
+      responsible_elder_name: "",
+      responsible_elder_contacted: "",
+      responsible_elder_contact_date: "",
+      responsible_elder_feedback: "  回饋  ",
+      id: "forbidden-id",
+      region_id: "forbidden-region",
+      updated_at: "forbidden-timestamp",
+    });
+
+    expect(Object.keys(payload).sort()).toEqual([...PERSON_EDITABLE_FIELDS].sort());
+    expect(payload).toEqual({
+      full_name: "呼牧對象",
+      gender: null,
+      congregation: null,
+      training_term_or_desire: "期別",
+      current_contact_status: "狀態",
+      writing_status: null,
+      responsible_elder_name: null,
+      responsible_elder_contacted: null,
+      responsible_elder_contact_date: null,
+      responsible_elder_feedback: "回饋",
+    });
+  });
+
+  it("validates required names, schema gender values, boolean selections, and date values", () => {
+    const validForm = {
+      full_name: "呼牧對象",
+      gender: "未提供",
+      responsible_elder_contacted: "false",
+      responsible_elder_contact_date: "2026-12-14",
+    };
+
+    expect(validatePersonEditForm(validForm)).toBe("");
+    expect(validatePersonEditForm({ ...validForm, full_name: "  " })).toBe("請輸入姓名。");
+    expect(validatePersonEditForm({ ...validForm, gender: "其他" })).toContain("性別選項無效");
+    expect(validatePersonEditForm({ ...validForm, responsible_elder_contacted: "yes" })).toContain("長老聯絡狀態無效");
+    expect(validatePersonEditForm({ ...validForm, responsible_elder_contact_date: "2026-02-30" })).toContain("有效的長老聯絡日期");
   });
 });

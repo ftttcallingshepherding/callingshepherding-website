@@ -1058,6 +1058,17 @@ td small {
   scrollbar-width: thin;
 }
 
+.workspace-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.person-edit-form {
+  min-width: 0;
+}
+
 .workspace-detail-tabs button {
   flex: 0 0 auto;
   border: 0;

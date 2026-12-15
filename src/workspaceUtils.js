@@ -1,3 +1,52 @@
+export const PERSON_EDITABLE_FIELDS = Object.freeze([
+  "full_name",
+  "gender",
+  "congregation",
+  "training_term_or_desire",
+  "current_contact_status",
+  "writing_status",
+  "responsible_elder_name",
+  "responsible_elder_contacted",
+  "responsible_elder_contact_date",
+  "responsible_elder_feedback",
+]);
+
+export const PERSON_GENDER_OPTIONS = Object.freeze(["弟兄", "姊妹", "未提供"]);
+
+export function validatePersonEditForm(form) {
+  if (!form.full_name?.trim()) return "請輸入姓名。";
+  if (form.gender && !PERSON_GENDER_OPTIONS.includes(form.gender)) {
+    return "性別選項無效，請重新選擇。";
+  }
+  if (!["", "true", "false"].includes(form.responsible_elder_contacted)) {
+    return "長老聯絡狀態無效，請重新選擇。";
+  }
+  if (form.responsible_elder_contact_date) {
+    const date = new Date(`${form.responsible_elder_contact_date}T00:00:00.000Z`);
+    if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== form.responsible_elder_contact_date) {
+      return "請輸入有效的長老聯絡日期。";
+    }
+  }
+  return "";
+}
+
+export function buildPersonUpdatePayload(form) {
+  return {
+    full_name: form.full_name.trim(),
+    gender: form.gender || null,
+    congregation: form.congregation.trim() || null,
+    training_term_or_desire: form.training_term_or_desire.trim() || null,
+    current_contact_status: form.current_contact_status.trim() || null,
+    writing_status: form.writing_status.trim() || null,
+    responsible_elder_name: form.responsible_elder_name.trim() || null,
+    responsible_elder_contacted: form.responsible_elder_contacted === ""
+      ? null
+      : form.responsible_elder_contacted === "true",
+    responsible_elder_contact_date: form.responsible_elder_contact_date || null,
+    responsible_elder_feedback: form.responsible_elder_feedback.trim() || null,
+  };
+}
+
 export function filterAndSortPeople({
   people,
   regions,
