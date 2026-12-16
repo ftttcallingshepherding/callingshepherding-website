@@ -4,9 +4,11 @@ import {
   buildPrivateDataInsertPayload,
   buildPrivateDataPayload,
   buildPersonUpdatePayload,
+  buildWeeklyUpdatePayload,
   filterAndSortPeople,
   PERSON_GENDER_OPTIONS,
   validatePersonEditForm,
+  validateWeeklyUpdateForm,
 } from "./workspaceUtils";
 
 export const isManagerRole = (role) => role === "admin" || role === "shepherding_member";
@@ -77,6 +79,11 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
   const [stageHistory, setStageHistory] = useState([]);
   const [invitations, setInvitations] = useState([]);
   const [personWeekly, setPersonWeekly] = useState([]);
+  const [editingWeekly, setEditingWeekly] = useState(null);
+  const [weeklyEditForm, setWeeklyEditForm] = useState(null);
+  const [weeklyEditError, setWeeklyEditError] = useState("");
+  const [savingWeekly, setSavingWeekly] = useState(false);
+  const savingWeeklyRef = useRef(false);
   const [detailTab, setDetailTab] = useState("basic");
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailErrors, setDetailErrors] = useState({});
@@ -117,7 +124,7 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
       const [peopleResult, regionResult, weeklyResult, assignmentListResult] = await Promise.all([
         supabase.from("people").select("id, legacy_code, full_name, gender, region_id, congregation, training_term_or_desire, current_stage, current_contact_status, responsible_elder_name, responsible_elder_contacted, is_active, updated_at").order("full_name"),
         supabase.from("regions").select("id, name, is_active").order("name"),
-        supabase.from("weekly_updates").select("id, person_id, week_start_date, week_label, contact_status, progress_summary, created_by, last_modified_by, created_at, updated_at").order("week_start_date", { ascending: false }),
+        supabase.from("weekly_updates").select("id, person_id, week_start_date, week_label, contact_status, progress_summary, notes, created_by, last_modified_by, created_at, updated_at").order("week_start_date", { ascending: false }),
         supabase.from("shepherding_assignments").select("id, person_id, student_user_id, assignment_type, assigned_at").eq("is_active", true).order("assigned_at", { ascending: false }),
       ]);
       if (peopleResult.error) throw peopleResult.error;
@@ -510,17 +517,95 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
     finally { setBusy(false); }
   }
 
-  async function updateWeekly(row) {
-    const nextSummary = window.prompt("修改進度摘要", row.progress_summary || "");
-    if (nextSummary === null) return;
-    setBusy(true); setError("");
+  function canEditWeekly(row) {
+    return manager || row.created_by === profile.id;
+  }
+
+  function startWeeklyEdit(row) {
+    if (!canEditWeekly(row)) return;
+    setEditingWeekly(row);
+    setWeeklyEditForm({
+      week_start_date: row.week_start_date || "",
+      week_label: row.week_label || "",
+      contact_status: row.contact_status || "",
+      progress_summary: row.progress_summary || "",
+      notes: row.notes || "",
+    });
+    setWeeklyEditError("");
+    setNotice("");
+  }
+
+  function cancelWeeklyEdit() {
+    if (savingWeeklyRef.current) return;
+    setEditingWeekly(null);
+    setWeeklyEditForm(null);
+    setWeeklyEditError("");
+  }
+
+  async function saveWeeklyEdit(event) {
+    event.preventDefault();
+    if (!editingWeekly || !weeklyEditForm || savingWeeklyRef.current) return;
+    if (!canEditWeekly(editingWeekly)) {
+      setWeeklyEditError("目前帳號沒有編輯這筆記錄的權限。");
+      return;
+    }
+    const validationError = validateWeeklyUpdateForm(weeklyEditForm);
+    if (validationError) {
+      setWeeklyEditError(validationError);
+      return;
+    }
+
+    savingWeeklyRef.current = true;
+    setSavingWeekly(true);
+    setWeeklyEditError("");
     try {
-      const { error: updateError } = await supabase.from("weekly_updates").update({ progress_summary: nextSummary, last_modified_by: profile.id }).eq("id", row.id);
-      if (updateError) throw updateError;
-      setNotice("每週紀錄已更新。");
-      await Promise.all([loadBase(), openPerson(selected, { preserveTab: true })]);
-    } catch (e) { setError(e.message || "修改每週紀錄失敗。"); }
-    finally { setBusy(false); }
+      const { data, error: updateError } = await supabase
+        .from("weekly_updates")
+        .update(buildWeeklyUpdatePayload(weeklyEditForm))
+        .eq("id", editingWeekly.id)
+        .eq("person_id", editingWeekly.person_id)
+        .select("id, person_id, week_start_date, week_label, contact_status, progress_summary, notes, created_by, last_modified_by, created_at, updated_at")
+        .maybeSingle();
+
+      if (updateError) {
+        setWeeklyEditError("儲存失敗。請確認編輯權限或稍後再試；輸入內容仍保留。");
+        return;
+      }
+      if (!data || data.id !== editingWeekly.id || data.person_id !== editingWeekly.person_id) {
+        setWeeklyEditError("記錄未更新，可能已不存在或目前帳號沒有編輯權限；輸入內容仍保留。");
+        return;
+      }
+
+      setWeekly((rows) => rows.map((row) => row.id === data.id ? { ...row, ...data } : row));
+      setPersonWeekly((rows) => rows.map((row) => row.id === data.id ? { ...row, ...data } : row));
+      if (data.last_modified_by && profile.display_name) {
+        setDetailActors((actors) => ({ ...actors, [data.last_modified_by]: profile.display_name }));
+      }
+      setEditingWeekly(null);
+      setWeeklyEditForm(null);
+      setNotice("每週記錄已更新。");
+    } catch {
+      setWeeklyEditError("儲存失敗，請檢查網路連線後重試；輸入內容仍保留。");
+    } finally {
+      savingWeeklyRef.current = false;
+      setSavingWeekly(false);
+    }
+  }
+
+  function renderWeeklyEditor(row) {
+    if (editingWeekly?.id !== row.id || !weeklyEditForm) return null;
+    return <form className="workspace-form weekly-edit-form" noValidate onSubmit={saveWeeklyEdit}>
+      <h4>編輯每週記錄</h4>
+      <div className="workspace-form-grid">
+        <label>週起始日<input aria-label="編輯週起始日" type="date" required value={weeklyEditForm.week_start_date} onChange={(event) => setWeeklyEditForm({ ...weeklyEditForm, week_start_date: event.target.value })} disabled={savingWeekly} /></label>
+        <label>週次標籤<input aria-label="週次標籤" value={weeklyEditForm.week_label} onChange={(event) => setWeeklyEditForm({ ...weeklyEditForm, week_label: event.target.value })} disabled={savingWeekly} /></label>
+        <label className="wide">接觸狀態<input aria-label="編輯接觸狀態" value={weeklyEditForm.contact_status} onChange={(event) => setWeeklyEditForm({ ...weeklyEditForm, contact_status: event.target.value })} disabled={savingWeekly} /></label>
+        <label className="wide">進度摘要<textarea aria-label="編輯進度摘要" value={weeklyEditForm.progress_summary} onChange={(event) => setWeeklyEditForm({ ...weeklyEditForm, progress_summary: event.target.value })} disabled={savingWeekly} /></label>
+        <label className="wide">備註<textarea aria-label="編輯每週備註" value={weeklyEditForm.notes} onChange={(event) => setWeeklyEditForm({ ...weeklyEditForm, notes: event.target.value })} disabled={savingWeekly} /></label>
+      </div>
+      {weeklyEditError && <p className="error" role="alert">{weeklyEditError}</p>}
+      <div className="form-actions"><button type="button" className="light" onClick={cancelWeeklyEdit} disabled={savingWeekly}>取消</button><button className="primary" disabled={savingWeekly}>{savingWeekly ? "儲存中…" : "儲存變更"}</button></div>
+    </form>;
   }
 
   const selectedWeekly = selected ? weekly.filter((x) => x.person_id === selected.id) : weekly;
@@ -770,7 +855,8 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
                 ? <p className="error" role="alert">每週紀錄無法載入；請確認目前帳號的資料存取權限。</p>
                 : personWeekly.length
                   ? <div className="history-list">{personWeekly.map((row) => {
-                    const canEdit = manager || row.created_by === profile.id;
+                    const canEdit = canEditWeekly(row);
+                    if (editingWeekly?.id === row.id) return <article className="history-card" key={row.id}>{renderWeeklyEditor(row)}</article>;
                     return <article className="history-card" key={row.id}>
                       <div className="history-card-heading">
                         <strong>{row.week_label || `週起始日：${formatDate(row.week_start_date)}`}</strong>
@@ -780,7 +866,7 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
                       {row.notes && <p>備註：{row.notes}</p>}
                       <p>建立者：{actorLabel(row.created_by)}｜修改者：{actorLabel(row.last_modified_by)}</p>
                       <p>最後更新：{formatTimestamp(row.updated_at || row.created_at)}</p>
-                      {canEdit && <button className="small-action" onClick={() => updateWeekly(row)} disabled={busy}>修改摘要</button>}
+                      {canEdit && <button className="small-action" onClick={() => startWeeklyEdit(row)} disabled={savingWeekly}>編輯記錄</button>}
                     </article>;
                   })}</div>
                   : <p className="empty">目前沒有可顯示的每週紀錄。</p>}
@@ -797,9 +883,10 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
           <div className="scroll"><table><thead><tr><th>對象</th><th>週起始日</th><th>接觸狀態</th><th>進度摘要</th><th>建立者</th><th>操作</th></tr></thead><tbody>
             {selectedWeekly.map((row) => {
               const person = people.find((p) => p.id === row.person_id);
-              const canEdit = manager || row.created_by === profile.id;
+              const canEdit = canEditWeekly(row);
               const creator = weeklyCreators[row.created_by];
-              return <tr key={row.id}><td>{person?.full_name || "對象資料"}</td><td>{formatDate(row.week_start_date)}</td><td>{row.contact_status || "—"}</td><td>{row.progress_summary || "—"}</td><td>{formatCreator(creator)}</td><td>{canEdit && <button className="small-action" onClick={() => updateWeekly(row)} disabled={busy}>修改摘要</button>}</td></tr>;
+              if (editingWeekly?.id === row.id) return <tr key={row.id}><td colSpan="6">{renderWeeklyEditor(row)}</td></tr>;
+              return <tr key={row.id}><td>{person?.full_name || "對象資料"}</td><td>{formatDate(row.week_start_date)}</td><td>{row.contact_status || "—"}</td><td>{row.progress_summary || "—"}</td><td>{formatCreator(creator)}</td><td>{canEdit && <button className="small-action" onClick={() => startWeeklyEdit(row)} disabled={savingWeekly}>編輯記錄</button>}</td></tr>;
             })}
             {!selectedWeekly.length && <tr><td colSpan="6" className="empty">目前沒有每週紀錄。</td></tr>}
           </tbody></table></div>

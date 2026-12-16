@@ -2,6 +2,14 @@
 
 本文件記錄專案程式、文件、資料庫 migration 與正式部署變更。資料庫/部署條目須包含環境、核准狀態與 migration/Actions run 識別；不得包含 Secret 或個人資料。
 
+## 2026-12-16 — 每週牧養記錄編輯
+
+- 將原本僅能以 prompt 修改摘要的操作改為完整編輯表單，支援週起始日、週次標籤、接觸狀態、進度摘要及備註。
+- 管理員及呼牧組學員可編輯 RLS 可見記錄；一般學員只可編輯自己建立且目前仍可存取對象的記錄。資料庫 RLS 仍是最終授權依據。
+- 更新 payload 僅包含五個業務欄位，使用 `id` 與 `person_id` 定位記錄，並要求回傳更新列；`created_by`、`last_modified_by`、`created_at`、`updated_at` 等欄位不由表單修改。
+- 更新失敗或零筆更新時保留輸入並顯示不含資料庫錯誤細節的訊息；無刪除功能。
+- 新增 Supabase mock 元件測試；未修改資料庫、RLS、functions、triggers、正式資料、Secrets、Edge Functions 或部署設定。Mock 測試不是 RLS/資料庫整合測試。
+
 ## 2026-12-14
 
 - 建立 AGENTS.md 及專案架構、資料庫、安全、開發、部署文件。

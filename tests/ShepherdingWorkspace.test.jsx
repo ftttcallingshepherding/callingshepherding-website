@@ -678,4 +678,124 @@ describe("ShepherdingWorkspace", () => {
 
     expect(await screen.findByText("目前沒有每週紀錄。")).toBeTruthy();
   });
+
+  function weeklyFixture(createdBy = "student-1") {
+    setDetailFixtures({
+      weekly_updates: [{
+        id: "weekly-edit-1",
+        person_id: "person-1",
+        week_start_date: "2026-12-07",
+        week_label: "第 10 週",
+        contact_status: "已聯絡",
+        progress_summary: "原摘要",
+        notes: "原備註",
+        created_by: createdBy,
+        last_modified_by: createdBy,
+        created_at: "2026-12-08T08:00:00Z",
+        updated_at: "2026-12-09T08:00:00Z",
+      }],
+      profiles: [{ id: createdBy, display_name: "學員甲", student_number: "S10001", role: "general_member" }],
+    });
+  }
+
+  async function openWeeklyDetails(profile) {
+    render(<ShepherdingWorkspace profile={profile} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("tab", { name: "每週紀錄" }));
+    await screen.findByText("進度摘要：原摘要");
+  }
+
+  it.each([
+    ["管理員", admin, "student-1"],
+    ["呼牧組學員", { id: "shepherd-id", role: "shepherding_member", display_name: "呼牧同工" }, "student-1"],
+    ["建立者本人", { id: "student-1", role: "general_member", display_name: "學員甲" }, "student-1"],
+  ])("allows %s to open the complete weekly editor", async (_label, profile, createdBy) => {
+    weeklyFixture(createdBy);
+    await openWeeklyDetails(profile);
+    fireEvent.click(screen.getByRole("button", { name: "編輯記錄" }));
+    expect(screen.getByLabelText("編輯週起始日").value).toBe("2026-12-07");
+    expect(screen.getByLabelText("週次標籤").value).toBe("第 10 週");
+    expect(screen.getByLabelText("編輯接觸狀態").value).toBe("已聯絡");
+    expect(screen.getByLabelText("編輯進度摘要").value).toBe("原摘要");
+    expect(screen.getByLabelText("編輯每週備註").value).toBe("原備註");
+  });
+
+  it("saves only editable weekly fields and updates the view from returned data", async () => {
+    weeklyFixture("student-1");
+    await openWeeklyDetails({ id: "admin-id", role: "admin", display_name: "管理員" });
+    fireEvent.click(screen.getByRole("button", { name: "編輯記錄" }));
+    fireEvent.change(screen.getByLabelText("編輯週起始日"), { target: { value: "2026-12-14" } });
+    fireEvent.change(screen.getByLabelText("週次標籤"), { target: { value: "第 11 週" } });
+    fireEvent.change(screen.getByLabelText("編輯接觸狀態"), { target: { value: "已回訪" } });
+    fireEvent.change(screen.getByLabelText("編輯進度摘要"), { target: { value: "更新摘要" } });
+    fireEvent.change(screen.getByLabelText("編輯每週備註"), { target: { value: "更新備註" } });
+    fireEvent.click(screen.getByRole("button", { name: "儲存變更" }));
+
+    expect(await screen.findByText("進度摘要：更新摘要")).toBeTruthy();
+    expect(mockSupabase.updates).toHaveLength(1);
+    expect(mockSupabase.updates[0].filters).toContainEqual(["id", "weekly-edit-1"]);
+    expect(mockSupabase.updates[0].filters).toContainEqual(["person_id", "person-1"]);
+    expect(mockSupabase.updates[0].payload).toEqual({
+      week_start_date: "2026-12-14",
+      week_label: "第 11 週",
+      contact_status: "已回訪",
+      progress_summary: "更新摘要",
+      notes: "更新備註",
+    });
+    expect(Object.keys(mockSupabase.updates[0].payload)).not.toContain("created_by");
+    expect(Object.keys(mockSupabase.updates[0].payload)).not.toContain("last_modified_by");
+    expect(Object.keys(mockSupabase.updates[0].payload)).not.toContain("created_at");
+    expect(Object.keys(mockSupabase.updates[0].payload)).not.toContain("updated_at");
+  });
+
+  it("keeps a general member read-only for another user's weekly record", async () => {
+    weeklyFixture("student-1");
+    await openWeeklyDetails({ id: "student-2", role: "general_member", display_name: "學員乙" });
+    expect(screen.queryByRole("button", { name: "編輯記錄" })).toBeNull();
+  });
+
+  it.each([
+    ["RLS rejection", { code: "42501", message: "sensitive database detail" }, false],
+    ["zero updated rows", null, true],
+  ])("preserves the edit form after %s", async (_label, errorValue, emptyUpdate) => {
+    weeklyFixture("student-1");
+    await openWeeklyDetails(admin);
+    fireEvent.click(screen.getByRole("button", { name: "編輯記錄" }));
+    mockSupabase.errors.weekly_updates = errorValue;
+    mockSupabase.emptyUpdate = emptyUpdate;
+    fireEvent.change(screen.getByLabelText("編輯進度摘要"), { target: { value: "尚未儲存的摘要" } });
+    fireEvent.click(screen.getByRole("button", { name: "儲存變更" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByLabelText("編輯進度摘要").value).toBe("尚未儲存的摘要");
+    expect(screen.queryByText("sensitive database detail")).toBeNull();
+  });
+
+  it("cancels without a database write and prevents duplicate submission", async () => {
+    weeklyFixture("student-1");
+    await openWeeklyDetails(admin);
+    fireEvent.click(screen.getByRole("button", { name: "編輯記錄" }));
+    fireEvent.change(screen.getByLabelText("編輯進度摘要"), { target: { value: "取消內容" } });
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(mockSupabase.updates).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "編輯記錄" }));
+    let releaseUpdate;
+    mockSupabase.updateGate = new Promise((resolve) => { releaseUpdate = resolve; });
+    fireEvent.click(screen.getByRole("button", { name: "儲存變更" }));
+    fireEvent.click(screen.getByRole("button", { name: "儲存中…" }));
+    expect(mockSupabase.updates).toHaveLength(1);
+    releaseUpdate();
+    await screen.findByText("每週記錄已更新。");
+  });
+
+  it("requires a weekly date without sending an update", async () => {
+    weeklyFixture("student-1");
+    await openWeeklyDetails(admin);
+    fireEvent.click(screen.getByRole("button", { name: "編輯記錄" }));
+    fireEvent.change(screen.getByLabelText("編輯週起始日"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "儲存變更" }));
+    expect(await screen.findByText("請選擇週起始日。")).toBeTruthy();
+    expect(mockSupabase.updates).toHaveLength(0);
+  });
 });

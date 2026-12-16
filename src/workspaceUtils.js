@@ -72,6 +72,33 @@ export function buildPrivateDataInsertPayload(personId, form) {
   };
 }
 
+export const WEEKLY_UPDATE_EDITABLE_FIELDS = Object.freeze([
+  "week_start_date",
+  "week_label",
+  "contact_status",
+  "progress_summary",
+  "notes",
+]);
+
+export function validateWeeklyUpdateForm(form) {
+  if (!form.week_start_date) return "請選擇週起始日。";
+  const date = new Date(`${form.week_start_date}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== form.week_start_date) {
+    return "請輸入有效的週起始日。";
+  }
+  return "";
+}
+
+export function buildWeeklyUpdatePayload(form) {
+  return {
+    week_start_date: form.week_start_date,
+    week_label: form.week_label.trim() || null,
+    contact_status: form.contact_status.trim() || null,
+    progress_summary: form.progress_summary.trim() || null,
+    notes: form.notes.trim() || null,
+  };
+}
+
 export function filterAndSortPeople({
   people,
   regions,
