@@ -1,0 +1,17 @@
+{
+  "tasks": {
+    "edge:lint": "deno lint functions",
+    "edge:check": "deno check functions/*/index.ts",
+    "edge:test": "deno test functions/_shared"
+  },
+  "lint": {
+    "rules": {
+      "exclude": ["no-import-prefix"]
+    }
+  },
+  "fmt": {
+    "lineWidth": 90,
+    "semiColons": true,
+    "singleQuote": false
+  }
+}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "./supabase";
 import ShepherdingWorkspace from "./ShepherdingWorkspace";
 import "./style.css";
@@ -533,35 +533,35 @@ export default function App() {
                     className={page === "dashboard" ? "chosen" : ""}
                     onClick={() => setPage("dashboard")}
                 >
-                    ▦　總覽儀表板
+                    {"▦\u3000總覽儀表板"}
                 </button>
 
                 <button
                     className={page === "members" ? "chosen" : ""}
                     onClick={() => setPage("members")}
                 >
-                    ♙　會員管理
+                    {"♙\u3000會員管理"}
                 </button>
 
                 <button
                     className={page === "regions" ? "chosen" : ""}
                     onClick={() => setPage("regions")}
                 >
-                    ⌖　地區管理
+                    {"⌖\u3000地區管理"}
                 </button>
 
                 <button
                     className={page === "workspace" ? "chosen" : ""}
                     onClick={() => setPage("workspace")}
                 >
-                    ▤　呼牧工作區
+                    {"▤\u3000呼牧工作區"}
                 </button>
 
                 <p className="nav-label">後續功能</p>
 
 
                 <div className="disabled">
-                    ⚙　系統設定 <small>規劃中</small>
+                    {"⚙\u3000系統設定"} <small>規劃中</small>
                 </div>
 
                 <div className="side-bottom">
@@ -574,7 +574,7 @@ export default function App() {
             <main className="main">
                 <header>
                     <span>
-                        工作空間　/
+                        {"工作空間\u3000/"}
                         {page === "dashboard"
                             ? "總覽儀表板"
                             : page === "members"
