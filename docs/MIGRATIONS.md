@@ -8,6 +8,26 @@
 - 七份 migration SQL 是 history table 原文，不是根據目前 schema 生成或假造的歷史。它們仍不構成完整的初始 schema baseline；空白 DB 重播目前無法保證成功。
 - 本次沒有執行 `db pull --remote`、`db push`、`migration repair --remote`、`migration up --remote` 或任何正式 migration。
 
+## Schema-only baseline 候選盤點（2026-12-16）
+
+- Docker Engine 29.10.1 / Compose 5.8.1 可用，Docker 記憶體上限約 7.61 GiB；Docker CLI 未在目前 PowerShell PATH，但以安裝路徑執行正常。Supabase CLI 3.6.0，`supabase/config.jsonc` validate 通過。
+- 已查閱 CLI `db dump --help`：支援 `--remote=<ref|branch|url>`、`--schema`、`--file`、`--dry-run`。`--dry-run` 只印出 pg_dump 命令，不產生 schema dump。
+- 本機沒有可用的 CLI access token、資料庫密碼或 project-ref 檔案。依安全限制未執行遠端 dump，候選 SQL **未取得**。若要重試，須先在本機安全完成 CLI 認證/提供安全連線方式，不得透過 ChatGPT 傳遞密碼。
+- 已改由 Supabase MCP OAuth 執行唯讀 catalog `SELECT`，inventory 見 [SCHEMA_INVENTORY.md](SCHEMA_INVENTORY.md) 與 [`schema-inventory.json`](../supabase/baseline-candidates/schema-inventory.json)。該 JSON 只包含 catalog metadata 與標記狀態，不是 pg_dump、schema restore source 或 migration。
+- 官方 `db dump` 預設不包含資料列與 custom roles，並忽略 Supabase managed `auth`、`storage` 及 extension 建立的 schemas。這代表標準候選不會完整保存 auth/storage 內的客製 triggers、policies 或其他物件，也不會完整呈現 extension-owned schemas；需另行盤點與補足。候選不能未經審查就當作完整 baseline。
+- 預定候選位置為 `supabase/baseline-candidates/20261216_remote_schema.sql`，但目前沒有建立此檔。取得後須檢查 `public`、`private` 及其他 app-owned schemas 的 tables/columns/constraints/FK/PK/unique/indexes/RLS/policies/views/functions/triggers/grants/sequences，另列 extensions 依賴及 auth/storage 客製物件。內容需人工檢查硬編碼機密；無資料列不代表 SQL 一定沒有敏感文字。
+- 若採目前 schema snapshot 方案，正式 migration 版本須待候選完成並審核後再以 `supabase migration new baseline_current_schema` 產生；不預先偽造或占用 timestamp。它會是新 lineage 的第一個活動版本，後續 migration 使用 CLI 產生的遞增 timestamp。七份舊檔仍原樣封存於 `supabase/migrations_archive/remote_history/`，不和 current-state snapshot 一起重播。正式環境已有舊七個版本，baseline 尚不可放入共用部署路徑或套用；須先另案審核 production history 對帳與部署隔離方式。
+- 本階段未移動七份原始 migration，未建立 snapshot migration，未修改遠端 migration history。
+
+### Baseline lineage 選擇
+
+- 優先方案仍是找回可驗證的原始初始 schema migration，放在既有七份版本之前，保留原始七份原樣及其正式版本歷史。
+- 若確認無法找回，才評估由完整、審核過的 schema-only 候選建立新的 snapshot lineage。建議候選審核檔先放 `supabase/baseline-candidates/`；定案前不要放進 CLI 活動 migration 目錄。若採 A 方案，將原始七份 SQL 原樣封存到活動目錄之外，例如 `supabase/migrations_archive/remote_history/`，活動 migration 只放新 baseline 及後續 migration。
+- 取得候選時預計只匯出 app-owned schemas（例如 `public,private`）並指定本機候選檔；不帶 `--data-only` 或 `--role-only`。實際 schema 清單仍須依 schema catalog 審核後確認。先核對 CLI 的 `Target:` 輸出與 `--dry-run` 命令，再執行 dump；不得把任何候選 SQL 自動推送至遠端。
+- 新 lineage 的正式版本需經獨立對帳方案核准後才能使用。因正式 migration ledger 已有七個舊版本，不能讓 baseline 在正式專案被視為待執行 migration；本階段不執行 `migration repair` 或其他 history 調整。
+- Catalog inventory 顯示所有 11 張 public tables 上 `anon`、`authenticated`、`service_role` 都有 `TRUNCATE` 及其他額外 table grants；此 ACL 需先安全審查並決定如何表達於 baseline。Inventory 僅記錄狀態，沒有修改 grants。
+- 未來本機驗證順序：baseline 候選人工審查 → 將核准 baseline 放入活動 migration 目錄 → 確認目標僅為本機 Docker → `supabase start` → `supabase db reset` 從空白 DB 重播 → schema/object diff → synthetic fixtures 的 pgTAP/RLS 測試。以上命令本次均未執行。
+
 還原的遠端版本與檔名：
 
 | Version | Migration file |

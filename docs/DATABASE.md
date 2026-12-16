@@ -10,8 +10,18 @@
 - 此 repository 使用 `supabase/config.jsonc`，沒有 `supabase/config.toml`；四支 Edge Function 原始碼在 `supabase/functions/`。
 - 遠端 migration history 有 7 筆記錄。2026-12-15 已從唯讀 migration ledger 取回其完整 `statements`，還原為 `supabase/migrations/*.sql` 七個原始 migration 檔；未修改遠端。
 - 這 7 筆是已記錄的增量 migration，不包含完整初始 schema baseline，不能單獨視為可從空白資料庫重建正式 schema 的完整歷史。
-- 本機已建立 `supabase/config.jsonc`、`supabase/functions/` 及 Deno 檢查設定。CLI config validate 通過；目前無 Docker、未確認獨立測試專案，未執行 migration。
+- 截至 2026-12-16，本機 Docker Desktop Engine 29.10.1、Compose 5.8.1 可運作，Docker 可用記憶體約 7.61 GiB；Docker CLI 不在目前執行環境 PATH，但可由已安裝路徑執行。Supabase CLI 3.6.0，`config.jsonc` 驗證通過。
+- 本機沒有 Supabase CLI access token 檔、`SUPABASE_ACCESS_TOKEN`、資料庫密碼環境變數或 project-ref 暫存檔。本階段因此未執行遠端 schema dump，沒有候選 SQL；也未改用 `db pull --remote` 或 MCP 代替 CLI dump。
+- 2026-12-16 已改用指定正式 Project 的 Supabase MCP OAuth 執行唯讀 catalog inventory。結果、狀態與來源見 [SCHEMA_INVENTORY.md](SCHEMA_INVENTORY.md) 及 [`schema-inventory.json`](../supabase/baseline-candidates/schema-inventory.json)；未查詢應用資料列。Inventory 不是 pg_dump 或 baseline SQL。
 - 遠端版本為 PostgreSQL 17.x；本機 CLI 設定指定 major version 17。seed 預設關閉，避免 reset 時載入未審核資料。
+
+### Schema baseline 候選（2026-12-16）
+
+- Supabase CLI `db dump --help` 確認 `--remote=<ref|branch|url>`、`--schema`、`--file` 與 `--dry-run` 參數。`--dry-run` 僅列出 pg_dump 命令，不代表取得或驗證 schema。
+- 因本機未找到可安全使用的 CLI 認證、資料庫密碼或 project-ref，本次依安全限制停止 dump。預定候選路徑為 `supabase/baseline-candidates/20261216_remote_schema.sql`；此檔目前不存在，不能視為已取得或審核。
+- 官方 CLI dump 預設不輸出資料列或 custom roles，且忽略 `auth`、`storage` 與 extension 建立的 schemas。故即使取得預設 dump，仍須另外盤點 `auth`/`storage` 上的客製 trigger、policy、function/其他物件，以及 extension 及其必要相依性；不能直接將 dump 當作完整 baseline。
+- 待候選取得後，審核範圍需包括應用程式 schemas（至少 `public`、`private`）的 tables、columns、constraints、FK、PK/unique、indexes、RLS/policies、views、functions/RPC、triggers、grants、sequences 與 extension 依賴。檢查 SQL 內是否有硬編碼 credentials、JWT、Secrets 或個資；不得把 dump 的「無資料列」誤當成沒有秘密文字的保證。
+- 未建立 baseline、未移動七份歷史 migration、未調整正式 migration history。候選版本必須完整審核後才能決定是否採 snapshot lineage；正式 migration history 對帳另行核准。
 
 遠端 migration history 中可見的名稱包括：
 
@@ -23,7 +33,7 @@
 - move_internal_authorization_helpers_to_private_schema
 - repair_private_authorization_helper_references
 
-這些名稱只表示遠端 migration 記錄，不代表本機有相同內容。不得根據名稱自行重建 migration。
+這些名稱來自遠端 migration history；相同版本的原始 statements 已於 2026-12-15 還原至本機檔案。不得根據名稱自行重建 migration。
 
 2026-12-15 已將上列 7 筆的遠端原始 `statements` 還原至同版本、同名稱的 migration 檔。CLI `migration fetch` 指令本身因本機未登入而未能完成；還原使用 Supabase MCP 對 `supabase_migrations.schema_migrations` 的唯讀查詢。這些 migration 檔是 ledger 所保存的 SQL statements，不是依目前 schema 重新生成的 snapshot。完整狀態與限制見 [MIGRATIONS.md](MIGRATIONS.md)。
 
@@ -40,7 +50,7 @@
 
 ### Migration 與現況比對結論
 
-遠端 migration ledger 有 7 筆、每筆 1 個 SQL statement。逐筆讀取 statement 僅用於擷取受影響的物件名稱/變更類型，沒有將 SQL source 存入本機。已核對的可觀察結果符合 migration 目的：
+遠端 migration ledger 有 7 筆記錄，每筆保存一個 migration statement payload（payload 可能含多個 SQL commands）。已還原的原始檔目前已納入 repository。已核對的可觀察結果符合 migration 目的：
 
 | Migration | 可觀察的目前狀態 | 結果 |
 |---|---|---|
@@ -52,7 +62,7 @@
 | `move_internal_authorization_helpers_to_private_schema` | 4 個授權 helper 位於 private schema，並採空 search_path。 | 相符 |
 | `repair_private_authorization_helper_references` | public policy 與 2 個 public function 定義仍參照 private helpers。 | 相符 |
 
-這是基於遠端 migration 內容與目前 catalog 的物件級對帳，不等同從空白資料庫重播整套 schema。完整 replay、pgTAP 及 RLS 授權驗證待獨立測試資料庫/Docker 與經審核的初始 schema baseline。
+這是基於遠端 migration 內容與當時 catalog 的物件級對帳，不等同從空白資料庫重播整套 schema。Docker 已於 2026-12-16 驗證可用；完整 replay、pgTAP 及 RLS 授權驗證仍待 schema baseline 候選取得、審核與隔離測試。
 
 ## 資料表與前端用途
 
@@ -154,6 +164,12 @@ RPC 應在交易中鎖定目前對象列後比較階段；並行變更會序列�
 
 1. 依 [Migration 管理文件](MIGRATIONS.md)先對帳遠端 migration 與目前 schema，確認環境與版本；勿從名稱推造 baseline。
 2. 測試資料庫與正式資料庫分離；新增 schema 只以可審查 migration 進版控。
+
+## 2026-12-16 Catalog Inventory 補充
+
+- MCP catalog inventory 取得 11 個非系統 schemas、11 張 public tables、100 個 public/private columns、34 constraints、36 indexes、36 policies、11 個應用 functions definitions、22 個非內部 triggers、5 個 extensions 及完整非系統 relation ACL 展開結果；完整項目見 [SCHEMA_INVENTORY.md](SCHEMA_INVENTORY.md)。
+- Catalog 顯示 `anon`、`authenticated`、`service_role` 對每張 public table 均有 `MAINTAIN`、`REFERENCES`、`TRIGGER`、`TRUNCATE` grants。RLS 不保護 TRUNCATE。只記錄為待審查 ACL，不代表已判定來源或必要性；未變更資料庫授權。
+- 七份原始 migration 僅涵蓋已記錄的 policy/function/index/security 增量，沒有建立應用程式 11 張 tables 或完整初始結構。Inventory 不是 restore SQL，現階段仍無安全可重播 baseline。
 3. 變更前後檢查 RLS、GRANT、foreign keys、索引、函式權限、search_path、回復策略。
 4. 在測試專案套用並驗證，再提出 PR。
 5. 正式 DDL、RLS、Auth、trigger 或 production data 操作須取得使用者明確核准。

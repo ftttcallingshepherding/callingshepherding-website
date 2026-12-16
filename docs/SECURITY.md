@@ -56,6 +56,8 @@
 - VITE_SUPABASE_URL 和 VITE_SUPABASE_PUBLISHABLE_KEY 可作為瀏覽器 client 設定；publishable key 不是資料授權機制，RLS 仍是必要控制。
 - Edge Function secrets 僅配置於 Supabase 函式環境，不回傳到瀏覽器，不寫入 git。
 - 正式與測試 Supabase 專案必須分離。盤點時 MCP 僅顯示一個相符專案，尚未確認獨立測試專案；每個本機/CI 環境需明確設定目標專案，避免預設指向正式專案。
+- Schema dump 僅可使用安全認證方式，不能把資料庫密碼貼入對話、命令列歷史、Git、日誌或文件。CLI `db dump` 預設不含資料列或 custom roles，且排除 `auth`、`storage` 與 extension 建立的 schemas；不得因此假設 auth/storage 客製 policies、triggers 或其他物件已納入。Dump SQL 仍須檢查硬編碼 credentials、JWT、Secrets 或個資後，才可考慮納入 repository。
+- 2026-12-16 Supabase MCP catalog inventory 發現 `anon`、`authenticated`、`service_role` 各自對全部 11 張 public tables 有 `TRUNCATE`、`TRIGGER`、`REFERENCES`、`MAINTAIN` grants。RLS 不限制 `TRUNCATE`。這是需優先核實 grant 來源及必要性的安全審查項目；本次未修改 grant、RLS 或其他正式設定。詳見 [SCHEMA_INVENTORY.md](SCHEMA_INVENTORY.md)。
 - 新增或輪替 Secret 前檢查 GitHub Actions、Supabase function settings 和本機忽略檔；回報變更位置，不輸出 Secret 值。
 
 ## Edge Functions
@@ -64,7 +66,7 @@
 - 變更前下載/記錄現行版本、入口檔及必要環境變數名稱；以 Git 做差異審查。
 - 管理操作需在伺服器驗證登入身份、有效 profile、角色、目標資源與輸入。前端按鈕狀態不是安全邊界。
 - 不直接覆蓋正式部署版本；先在隔離測試專案部署，取得正式部署核准後再發布。
-- 目前無 Docker，亦未確認獨立測試 Supabase 專案；Edge mock tests 不驗證遠端 Auth、RLS 或資料庫互動。不可對正式專案執行測試寫入或部署。
+- 截至 2026-12-16 Docker Engine/Compose 已驗證可運作，但尚未完成 baseline 審核，也未確認獨立測試 Supabase 專案；Edge mock tests 不驗證遠端 Auth、RLS 或資料庫互動。不可對正式專案執行測試寫入或部署。
 
 ## 核准邊界
 

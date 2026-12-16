@@ -64,3 +64,17 @@
 - npx Supabase CLI 3.6.0 config validate 通過，設定仍為 `supabase/config.jsonc`。CLI migration fetch 因本機未登入 Supabase 而失敗；之後以 Supabase MCP 唯讀讀取 migration ledger 取得完整 SQL statements，還原 7 個對應 migration 檔並比對版本/名稱。
 - 七個原始 migration 檔不等同完整空白資料庫 baseline；無 Docker/Staging，未執行 migration replay、pgTAP 或 RLS 整合測試。
 - 僅修改文件及新增本機歷史 migration source；沒有讀取業務資料列，沒有修改正式 schema、migration history、RLS、RPC、trigger、資料列、Secrets、Edge Functions 或部署。
+
+## 2026-12-16 — Schema baseline 候選前置檢查
+
+- Docker Engine 29.10.1、Compose 5.8.1、Supabase CLI 3.6.0 已驗證；`supabase/config.jsonc` 驗證通過。Docker 可用記憶體約 7.61 GiB，Docker CLI 不在目前執行環境 PATH，但安裝路徑可執行。
+- 檢查 CLI `db dump --help` 及官方文件：支援 remote/schema/file/dry-run；預設不含資料列或 custom roles，排除 auth、storage 及 extension 建立的 schemas。
+- 本機沒有可安全使用的 CLI token、資料庫密碼或 project-ref，故依限制停止遠端 dump；未建立候選 SQL。文件記錄後續候選審核範圍及 auth/storage custom objects 補足需求。
+- 未啟動 Supabase、未執行 db reset/pull/push 或任何 migration；未讀取/匯出正式資料列、個資、Auth 使用者或 secrets，未修改正式 schema/history/設定。
+
+## 2026-12-16 — Supabase Catalog Schema Inventory
+
+- 使用 OAuth Supabase MCP 對 Project `sbahbgbyvebovgnlmeiw` 執行唯讀 `pg_catalog`/`pg_policies` 查詢；確認專案 `ACTIVE_HEALTHY`。沒有查詢業務資料列、Auth 使用者、私人資料或 secrets。
+- 新增 `docs/SCHEMA_INVENTORY.md` 與 `supabase/baseline-candidates/schema-inventory.json`，記錄 11 schemas、應用欄位/constraints/indexes/RLS/policies/functions/triggers/views、ACLs、roles、extensions、sequences、7 份 migration 對照，以及缺失/待確認狀態。JSON 是 catalog metadata，不是 pg_dump 或部署 SQL。
+- 發現三個 API roles 對 11 張 public tables 均有 `TRUNCATE`、`TRIGGER`、`REFERENCES`、`MAINTAIN` grants；RLS 不保護 TRUNCATE。只記錄供安全審查，未修改 grants。
+- CLI `db dump --remote` 仍未執行；沒有候選 schema SQL。未執行 DDL/DML、migration、reset、pull/push、RLS/Auth/RPC/trigger/Secrets/Edge Function 或部署變更。
