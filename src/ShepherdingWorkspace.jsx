@@ -53,6 +53,19 @@ function assignmentStatus(assignment) {
   return "非有效（未記錄結束日期）";
 }
 
+function assignmentOperationError(error) {
+  if (error?.code === "42501") return "目前帳號沒有執行此指派操作的權限。";
+  if (error?.code === "23505") return "這位學員已有相同類型的有效指派。";
+
+  const message = String(error?.message || "").toLocaleLowerCase("en");
+  if (message.includes("person does not exist")) return "呼牧對象不存在或已無法使用。";
+  if (message.includes("person has no region")) return "此呼牧對象尚未設定地區，無法分配。";
+  if (message.includes("region is inactive or unavailable")) return "對象所在地區未啟用或目前無法使用。";
+  if (message.includes("member must be an active general member")) return "所選學員不是可接受分配的啟用中一般學員。";
+  if (message.includes("member is not authorized for this region")) return "所選學員尚未取得對象所在地區的授權。";
+  return "指派操作失敗，請確認權限及目前資料狀態後重試。";
+}
+
 const detailTabs = [
   ["basic", "基本資料"],
   ["private", "私人資料"],
@@ -435,7 +448,7 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
     setAssignStudent("");
     if (!regionId) return;
     const { data, error: rpcError } = await supabase.rpc("get_assignable_members_for_region", { target_region_id: regionId });
-    if (rpcError) setError(rpcError.message);
+    if (rpcError) setError(assignmentOperationError(rpcError));
     else setCandidates(data || []);
   }
 
@@ -466,31 +479,62 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
   async function createAssignment(e) {
     e.preventDefault();
     if (!selected || !assignStudent) return;
+    if (!selected.is_active) {
+      setError("此呼牧對象已停用，不能新增指派。");
+      setNotice("");
+      return;
+    }
+    if (assignments.some((assignment) => assignment.is_active && assignment.student_user_id === assignStudent)) {
+      setError("這位學員目前已負責此對象，無法重複新增有效指派。");
+      setNotice("");
+      return;
+    }
     setBusy(true); setError(""); setNotice("");
     try {
-      const { error: insertError } = await supabase.from("shepherding_assignments").insert({
+      const { data, error: insertError } = await supabase.from("shepherding_assignments").insert({
         person_id: selected.id,
         student_user_id: assignStudent,
         assignment_type: assignType,
         assigned_by: profile.id,
         is_active: true,
-      });
-      if (insertError) throw insertError;
+      }).select("id, person_id, student_user_id, assignment_type, assigned_by, assigned_at, ended_at, is_active, notes, created_at, updated_at").maybeSingle();
+      if (insertError) {
+        setError(assignmentOperationError(insertError));
+        return;
+      }
+      if (!data || data.person_id !== selected.id || data.student_user_id !== assignStudent || !data.is_active) {
+        setError("指派未建立，請重新整理後確認目前分配狀態。");
+        return;
+      }
+      setAssignStudent("");
       setNotice("已成功新增指派。");
       await Promise.all([loadBase(), openPerson(selected, { preserveTab: true })]);
-    } catch (e) { setError(e.message || "新增指派失敗。"); }
+    } catch (operationError) { setError(assignmentOperationError(operationError)); }
     finally { setBusy(false); }
   }
 
   async function endAssignment(assignment) {
-    if (!window.confirm("確定要取消這筆指派嗎？歷史紀錄會保留。")) return;
-    setBusy(true); setError("");
+    const studentName = actorLabel(assignment.student_user_id);
+    if (!window.confirm(`確定取消「${studentName}」對此對象的有效指派嗎？原始分配紀錄會保留。`)) return;
+    setBusy(true); setError(""); setNotice("");
     try {
-      const { error: updateError } = await supabase.from("shepherding_assignments").update({ is_active: false, ended_at: new Date().toISOString().slice(0, 10) }).eq("id", assignment.id);
-      if (updateError) throw updateError;
+      const { data, error: updateError } = await supabase.from("shepherding_assignments")
+        .update({ is_active: false, ended_at: new Date().toISOString().slice(0, 10) })
+        .eq("id", assignment.id)
+        .eq("is_active", true)
+        .select("id, person_id, student_user_id, assignment_type, assigned_by, assigned_at, ended_at, is_active, notes, created_at, updated_at")
+        .maybeSingle();
+      if (updateError) {
+        setError(assignmentOperationError(updateError));
+        return;
+      }
+      if (!data || data.id !== assignment.id || data.is_active) {
+        setError("指派未取消；記錄可能已變更或目前帳號沒有操作權限。原始歷史已保留。");
+        return;
+      }
       await Promise.all([loadBase(), openPerson(selected, { preserveTab: true })]);
       setNotice("指派已取消，歷史資料已保留。");
-    } catch (e) { setError(e.message || "取消指派失敗。"); }
+    } catch (operationError) { setError(assignmentOperationError(operationError)); }
     finally { setBusy(false); }
   }
 
@@ -609,6 +653,9 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
   }
 
   const selectedWeekly = selected ? weekly.filter((x) => x.person_id === selected.id) : weekly;
+  const availableAssignmentCandidates = candidates.filter((candidate) => (
+    !assignments.some((assignment) => assignment.is_active && assignment.student_user_id === candidate.id)
+  ));
 
   function actorLabel(userId) {
     if (!userId) return "未記錄";
@@ -819,15 +866,16 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
                     </article>)}</div>
                     : <p className="empty">目前沒有可顯示的指派歷史。</p>}
               </article>
-              {manager && <form className="workspace-form compact" onSubmit={createAssignment}>
+              {manager && !selected.is_active && <p className="hint">此呼牧對象已停用，依產品規則不可新增指派；既有有效指派不受影響。</p>}
+              {manager && selected.is_active && <form className="workspace-form compact" onSubmit={createAssignment}>
                 <h4>新增指派</h4>
                 <div className="workspace-form-grid">
                   <label>對象所在地區<select value={assignRegion} onChange={(e) => loadCandidates(e.target.value)}><option value="">選擇對象所在地區</option>{regions.filter((region) => region.is_active && region.id === selected.region_id).map((region) => <option key={region.id} value={region.id}>{region.name}</option>)}</select></label>
-                  <label>一般學員<select value={assignStudent} onChange={(e) => setAssignStudent(e.target.value)} disabled={!candidates.length}><option value="">選擇已授權學員</option>{candidates.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.display_name}（{candidate.student_number}）</option>)}</select></label>
+                  <label>一般學員<select value={assignStudent} onChange={(e) => setAssignStudent(e.target.value)} disabled={!availableAssignmentCandidates.length}><option value="">選擇已授權學員</option>{availableAssignmentCandidates.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.display_name}（{candidate.student_number}）</option>)}</select></label>
                   <label>指派類型<select value={assignType} onChange={(e) => setAssignType(e.target.value)}><option value="primary">主要</option><option value="support">支援</option><option value="other">其他</option></select></label>
                 </div>
                 <div className="form-actions"><button className="primary" disabled={busy || !assignStudent}>新增指派</button></div>
-                {assignRegion && !candidates.length && <p className="hint">此地區目前沒有已授權且啟用中的一般學員。</p>}
+                {assignRegion && !availableAssignmentCandidates.length && <p className="hint">此地區目前沒有可新增的已授權一般學員；可能尚無符合資格者，或所有符合資格者已負責此對象。</p>}
               </form>}
             </div>}
 

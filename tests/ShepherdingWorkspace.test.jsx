@@ -72,7 +72,9 @@ vi.mock("../src/supabase", () => ({
         if (insertPayload) {
           mockSupabase.inserts.push({ table, filters: [...filters], payload: { ...insertPayload } });
           if (!mockSupabase.errors[table]) {
-            const insertedRow = { ...insertPayload };
+            const insertedRow = table === "shepherding_assignments"
+              ? { id: `assignment-${mockSupabase.inserts.length}`, assigned_at: "2026-12-16T00:00:00Z", ...insertPayload }
+              : { ...insertPayload };
             mockSupabase.tables[table] = [...(mockSupabase.tables[table] || []), insertedRow];
             rows = [insertedRow];
           }
@@ -797,5 +799,146 @@ describe("ShepherdingWorkspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "儲存變更" }));
     expect(await screen.findByText("請選擇週起始日。")).toBeTruthy();
     expect(mockSupabase.updates).toHaveLength(0);
+  });
+
+  async function openAssignmentManagement({ active = true, assignments = [] } = {}) {
+    setDetailFixtures({
+      people: [{
+        id: "person-1", legacy_code: "P-001", full_name: "林小安", gender: "姊妹",
+        region_id: "region-1", congregation: "一會所", training_term_or_desire: "穩定聚會",
+        current_stage: "初次接觸", current_contact_status: "已聯絡", writing_status: "尚未書寫",
+        responsible_elder_name: "負責長老", responsible_elder_contacted: true,
+        responsible_elder_contact_date: "2026-12-09", responsible_elder_feedback: "測試回饋",
+        is_active: active, updated_at: "2026-12-10T00:00:00Z",
+      }],
+      shepherding_assignments: assignments,
+      profiles: [
+        { id: "admin-id", display_name: "管理員", student_number: null, role: "admin" },
+        { id: "student-1", display_name: "學員甲", student_number: "S10001", role: "general_member" },
+      ],
+    });
+    mockSupabase.rpcResults.get_assignable_members_for_region = [{
+      id: "student-1", display_name: "學員甲", student_number: "S10001",
+    }];
+    render(<ShepherdingWorkspace profile={admin} />);
+    if (!active) fireEvent.change(screen.getByLabelText("對象狀態"), { target: { value: "inactive" } });
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("tab", { name: "指派歷史" }));
+  }
+
+  it("creates an authorized active assignment and displays it in history", async () => {
+    await openAssignmentManagement();
+    fireEvent.change(screen.getByLabelText("對象所在地區"), { target: { value: "region-1" } });
+    await screen.findByRole("option", { name: /學員甲/ });
+    fireEvent.change(screen.getByLabelText("一般學員"), { target: { value: "student-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "新增指派" }));
+
+    expect(await screen.findByText("已成功新增指派。")).toBeTruthy();
+    expect(mockSupabase.inserts).toHaveLength(1);
+    expect(mockSupabase.inserts[0].table).toBe("shepherding_assignments");
+    expect(mockSupabase.inserts[0].payload).toEqual({
+      person_id: "person-1",
+      student_user_id: "student-1",
+      assignment_type: "primary",
+      assigned_by: "admin-id",
+      is_active: true,
+    });
+    expect(await screen.findByText(/學員甲.*primary/)).toBeTruthy();
+  });
+
+  it("blocks new assignments for an inactive person", async () => {
+    await openAssignmentManagement({ active: false });
+    expect(await screen.findByText(/已停用，依產品規則不可新增指派/)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "新增指派" })).toBeNull();
+    expect(mockSupabase.inserts).toHaveLength(0);
+  });
+
+  it("excludes an already assigned student from new assignment choices", async () => {
+    await openAssignmentManagement({ assignments: [{
+      id: "assignment-existing", person_id: "person-1", student_user_id: "student-1",
+      assigned_by: "admin-id", assignment_type: "primary", assigned_at: "2026-12-10T00:00:00Z",
+      ended_at: null, is_active: true, notes: null, created_at: "2026-12-10T00:00:00Z", updated_at: "2026-12-10T00:00:00Z",
+    }] });
+    fireEvent.change(screen.getByLabelText("對象所在地區"), { target: { value: "region-1" } });
+    expect(await screen.findByText(/已負責此對象/)).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /學員甲/ })).toBeNull();
+    expect(mockSupabase.inserts).toHaveLength(0);
+  });
+
+  it("shows a sanitized region authorization rejection from the database", async () => {
+    await openAssignmentManagement();
+    fireEvent.change(screen.getByLabelText("對象所在地區"), { target: { value: "region-1" } });
+    await screen.findByRole("option", { name: /學員甲/ });
+    fireEvent.change(screen.getByLabelText("一般學員"), { target: { value: "student-1" } });
+    mockSupabase.errors.shepherding_assignments = {
+      code: "P0001", message: "Assignment rejected: member is not authorized for this region.",
+    };
+    fireEvent.click(screen.getByRole("button", { name: "新增指派" }));
+    expect(await screen.findByText("所選學員尚未取得對象所在地區的授權。")).toBeTruthy();
+    expect(screen.queryByText(/Assignment rejected/)).toBeNull();
+  });
+
+  it("shows the database unique-index rejection without exposing raw details", async () => {
+    await openAssignmentManagement();
+    fireEvent.change(screen.getByLabelText("對象所在地區"), { target: { value: "region-1" } });
+    await screen.findByRole("option", { name: /學員甲/ });
+    fireEvent.change(screen.getByLabelText("一般學員"), { target: { value: "student-1" } });
+    mockSupabase.errors.shepherding_assignments = { code: "23505", message: "private index detail" };
+    fireEvent.click(screen.getByRole("button", { name: "新增指派" }));
+    expect(await screen.findByText("這位學員已有相同類型的有效指派。")).toBeTruthy();
+    expect(screen.queryByText("private index detail")).toBeNull();
+  });
+
+  it("does not expose assignment creation or cancellation to general members", async () => {
+    setDetailFixtures({
+      shepherding_assignments: [{
+        id: "assignment-own", person_id: "person-1", student_user_id: "student-1",
+        assigned_by: "admin-id", assignment_type: "primary", assigned_at: "2026-12-10T00:00:00Z",
+        ended_at: null, is_active: true, notes: null, created_at: "2026-12-10T00:00:00Z", updated_at: "2026-12-10T00:00:00Z",
+      }],
+    });
+    render(<ShepherdingWorkspace profile={{ id: "student-1", role: "general_member", display_name: "學員甲" }} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("tab", { name: "指派歷史" }));
+    expect(await screen.findByText("有效")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "新增指派" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "取消指派" })).toBeNull();
+  });
+
+  it("cancels by updating the current assignment and keeps its history", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    await openAssignmentManagement({ assignments: [{
+      id: "assignment-current", person_id: "person-1", student_user_id: "student-1",
+      assigned_by: "admin-id", assignment_type: "primary", assigned_at: "2026-12-10T00:00:00Z",
+      ended_at: null, is_active: true, notes: null, created_at: "2026-12-10T00:00:00Z", updated_at: "2026-12-10T00:00:00Z",
+    }] });
+    fireEvent.click(await screen.findByRole("button", { name: "取消指派" }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("學員甲"));
+    expect(await screen.findByText(/已結束／取消/)).toBeTruthy();
+    expect(mockSupabase.updates).toHaveLength(1);
+    expect(mockSupabase.updates[0].table).toBe("shepherding_assignments");
+    expect(mockSupabase.updates[0].filters).toContainEqual(["id", "assignment-current"]);
+    expect(mockSupabase.updates[0].payload).toEqual({ is_active: false, ended_at: expect.any(String) });
+    expect(mockSupabase.tables.shepherding_assignments).toHaveLength(1);
+    expect(mockSupabase.tables.shepherding_assignments[0].is_active).toBe(false);
+    confirm.mockRestore();
+  });
+
+  it("keeps an active assignment in history when cancellation is rejected", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    await openAssignmentManagement({ assignments: [{
+      id: "assignment-current", person_id: "person-1", student_user_id: "student-1",
+      assigned_by: "admin-id", assignment_type: "primary", assigned_at: "2026-12-10T00:00:00Z",
+      ended_at: null, is_active: true, notes: null, created_at: "2026-12-10T00:00:00Z", updated_at: "2026-12-10T00:00:00Z",
+    }] });
+    mockSupabase.errors.shepherding_assignments = { code: "42501", message: "private database details" };
+    fireEvent.click(await screen.findByRole("button", { name: "取消指派" }));
+    expect(await screen.findByText("目前帳號沒有執行此指派操作的權限。")).toBeTruthy();
+    expect(screen.getByText("有效")).toBeTruthy();
+    expect(screen.queryByText("private database details")).toBeNull();
+    expect(mockSupabase.tables.shepherding_assignments[0].is_active).toBe(true);
+    confirm.mockRestore();
   });
 });
