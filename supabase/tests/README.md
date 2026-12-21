@@ -1,6 +1,26 @@
-# Database / RLS test plan (not yet executable)
+# Database / RLS 測試
 
-目前沒有 Docker Desktop、獨立測試資料庫，也沒有已審核的 schema baseline。因此本目錄先定義 pgTAP 測試規格，不存放會在目前環境自動執行的 SQL。尚未執行 pgTAP、RLS integration tests 或 Supabase Edge Runtime integration tests。
+## 邀請紀錄：離線結構快照測試
+
+本測試從版本庫的 schema inventory 擷取邀請相關定義，於記憶體 PostgreSQL 執行 RLS 和 trigger，角色、對象及指派均為合成資料。它不需要 Supabase 金鑰、Docker 或任何專案連線；不代表完整 Auth、PostgREST、所有 grant 或目前遠端環境已驗證。請在 repo 根目錄執行：
+
+    npm install --prefix /tmp/invitation-pgtest --ignore-scripts @electric-sql/pglite@0.6.3
+    PGLITE_TEST_PREFIX=/tmp/invitation-pgtest node supabase/tests/invitation-snapshot-smoke.mjs
+
+停用對象的候選規則遵循同一個離線測試方式，可執行：
+
+    PGLITE_TEST_PREFIX=/tmp/invitation-pgtest node supabase/tests/inactive-assignment-snapshot-smoke.mjs
+
+測試新指派拒絕、既有指派及私人資料讀取保留、取消與重新啟用。雲端 Linux 可另跑原生 PostgreSQL 17.12 的雙連線競態，不需要 Docker 或 Supabase 憑證：
+
+    npm install --prefix /tmp/fttt-native-test --ignore-scripts embedded-postgres@17.12.0-beta.19
+    PG_NATIVE_TEST_PREFIX=/tmp/fttt-native-test node supabase/tests/inactive-assignment-snapshot-smoke.mjs --native
+
+要同時驗收交接候選，將 `--handoff` 接在同一指令末尾；它會確認一般學員不能交接、不能交給已有有效指派的學員、建立新指派失敗會回滾舊指派，以及成功後的類型和操作者正確。
+
+用同一支程式加上 `--stages` 可驗證階段管理候選：初始空值、空白輸入、一般學員不可更改、權限邊界、不重複寫歷史，以及歷史寫入失敗時原子回滾。
+
+測試會明確檢查兩條連線確實互相等待，再驗證兩種提交先後。用完即停並清除暫存叢集。完整的 Supabase Auth、Data API、pgTAP 整合驗證仍待獨立測試環境及審核過的 baseline。
 
 ## 啟用測試前置條件
 

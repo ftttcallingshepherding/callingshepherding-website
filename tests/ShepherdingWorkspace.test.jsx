@@ -74,7 +74,9 @@ vi.mock("../src/supabase", () => ({
           if (!mockSupabase.errors[table]) {
             const insertedRow = table === "shepherding_assignments"
               ? { id: `assignment-${mockSupabase.inserts.length}`, assigned_at: "2026-12-16T00:00:00Z", ...insertPayload }
-              : { ...insertPayload };
+              : table === "event_invitations"
+                ? { id: "invitation-new", created_by: "admin-id", updated_by: "admin-id", ...insertPayload }
+                : { ...insertPayload };
             mockSupabase.tables[table] = [...(mockSupabase.tables[table] || []), insertedRow];
             rows = [insertedRow];
           }
@@ -854,6 +856,34 @@ describe("ShepherdingWorkspace", () => {
     expect(mockSupabase.inserts).toHaveLength(0);
   });
 
+  it("shows an assigned inactive person to a general member when RLS returns the person", async () => {
+    setDetailFixtures({
+      shepherding_assignments: [{
+        id: "assignment-existing", person_id: "person-1", student_user_id: "student-1", is_active: true,
+      }],
+      people_private: [{ person_id: "person-1", general_notes: "測試既有授權備註" }],
+    });
+    mockSupabase.tables.people[0].is_active = false;
+    render(<ShepherdingWorkspace profile={{ id: "student-1", role: "general_member", display_name: "學員甲" }} />);
+    expect(await screen.findByRole("button", { name: /林小安.*已停用/ })).toBeTruthy();
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("tab", { name: "私人資料" }));
+    expect(await screen.findByText(/測試既有授權備註/)).toBeTruthy();
+  });
+
+  it("shows a sanitized rejection when a person becomes inactive before saving", async () => {
+    await openAssignmentManagement();
+    fireEvent.change(screen.getByLabelText("對象所在地區"), { target: { value: "region-1" } });
+    await screen.findByRole("option", { name: /學員甲/ });
+    fireEvent.change(screen.getByLabelText("一般學員"), { target: { value: "student-1" } });
+    mockSupabase.errors.shepherding_assignments = {
+      code: "P0001", message: "Assignment rejected: person is inactive.",
+    };
+    fireEvent.click(screen.getByRole("button", { name: "新增指派" }));
+    expect(await screen.findByText("此呼牧對象已停用，無法新增指派。")).toBeTruthy();
+    expect(screen.queryByText(/Assignment rejected/)).toBeNull();
+  });
+
   it("excludes an already assigned student from new assignment choices", async () => {
     await openAssignmentManagement({ assignments: [{
       id: "assignment-existing", person_id: "person-1", student_user_id: "student-1",
@@ -940,5 +970,93 @@ describe("ShepherdingWorkspace", () => {
     expect(screen.queryByText("private database details")).toBeNull();
     expect(mockSupabase.tables.shepherding_assignments[0].is_active).toBe(true);
     confirm.mockRestore();
+  });
+});
+
+describe("invitation management through the person detail", () => {
+  const current = {
+    id: "inv-1",
+    person_id: "person-1",
+    event_type: "小排",
+    event_name: "週五聚會",
+    invitation_status: "待回覆",
+    invited_at: "2026-12-20",
+    created_by: "student-id",
+    updated_at: "2026-12-21T00:00:00.000Z",
+  };
+  const other = { ...current, id: "inv-2", event_name: "其他邀請", created_by: "other-id" };
+  const student = { id: "student-id", role: "general_member", display_name: "測試學員" };
+  const loadPanel = async (profile = admin, rows = [current]) => {
+    setDetailFixtures({ event_invitations: rows });
+    render(<ShepherdingWorkspace profile={profile} />);
+    await screen.findByRole("button", { name: /林小安/ });
+    openPersonCard();
+    fireEvent.click(await screen.findByRole("tab", { name: "邀請歷史" }));
+    await screen.findByRole("heading", { name: "聚會邀請歷史" });
+  };
+
+  it("stores a new invitation against the selected person without client-supplied actors", async () => {
+    await loadPanel(admin, []);
+    fireEvent.click(screen.getByRole("button", { name: "新增邀請紀錄" }));
+    fireEvent.change(screen.getByLabelText("活動類型"), { target: { value: "  相調  " } });
+    fireEvent.change(screen.getByLabelText("活動名稱"), { target: { value: "新年聚會" } });
+    fireEvent.click(screen.getByRole("button", { name: "儲存邀請紀錄" }));
+    expect(await screen.findByText("新年聚會")).toBeTruthy();
+    expect(mockSupabase.inserts).toEqual([{
+      table: "event_invitations",
+      filters: [],
+      payload: {
+        person_id: "person-1", event_type: "相調", event_name: "新年聚會", invitation_status: null,
+        invited_at: null, response_notes: null, notes: null,
+      },
+    }]);
+  });
+
+  it("lets a general member edit their own invitation but not another creator's", async () => {
+    await loadPanel(student, [current, other]);
+    expect(screen.queryByRole("button", { name: "編輯邀請：其他邀請" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "編輯邀請：週五聚會" }));
+    expect(screen.getByLabelText("活動類型").value).toBe("小排");
+    fireEvent.change(screen.getByLabelText("邀請狀態"), { target: { value: "已接受" } });
+    fireEvent.click(screen.getByRole("button", { name: "儲存邀請紀錄" }));
+    expect(await screen.findByText("已接受")).toBeTruthy();
+    expect(mockSupabase.updates[0]).toEqual({
+      table: "event_invitations",
+      filters: [["id", "inv-1"], ["person_id", "person-1"], ["updated_at", current.updated_at]],
+      payload: {
+        event_type: "小排", event_name: "週五聚會", invitation_status: "已接受",
+        invited_at: "2026-12-20", response_notes: null, notes: null,
+      },
+    });
+  });
+
+  it("blocks whitespace validation before making a request", async () => {
+    await loadPanel();
+    fireEvent.click(screen.getByRole("button", { name: "新增邀請紀錄" }));
+    fireEvent.change(screen.getByLabelText("活動類型"), { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "儲存邀請紀錄" }));
+    expect(await screen.findByText("請輸入活動類型。")).toBeTruthy();
+    expect(mockSupabase.inserts).toHaveLength(0);
+  });
+
+  it("reports server denial without exposing raw error and retains form inputs", async () => {
+    await loadPanel();
+    fireEvent.click(screen.getByRole("button", { name: "編輯邀請：週五聚會" }));
+    fireEvent.change(screen.getByLabelText("回覆內容"), { target: { value: "測試回覆" } });
+    mockSupabase.errors.event_invitations = { code: "42501", message: "private SQL error" };
+    fireEvent.click(screen.getByRole("button", { name: "儲存邀請紀錄" }));
+    expect(await screen.findByText("目前帳號沒有儲存這筆邀請的權限。")).toBeTruthy();
+    expect(screen.queryByText("private SQL error")).toBeNull();
+    expect(screen.getByLabelText("回覆內容").value).toBe("測試回覆");
+  });
+
+  it("requires reopening before retrying after an unconfirmed update", async () => {
+    await loadPanel();
+    fireEvent.click(screen.getByRole("button", { name: "編輯邀請：週五聚會" }));
+    mockSupabase.emptyUpdate = true;
+    fireEvent.click(screen.getByRole("button", { name: "儲存邀請紀錄" }));
+    expect(await screen.findByText(/無法確認儲存結果/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "儲存邀請紀錄" }).disabled).toBe(true);
+    expect(screen.queryByText("已更新邀請紀錄。")).toBeNull();
   });
 });

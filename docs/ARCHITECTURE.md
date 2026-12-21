@@ -34,7 +34,7 @@ flowchart LR
 |---|---|
 | src/main.jsx | 建立 React root、載入 App。 |
 | src/App.jsx | 登入、Auth session 監聽、profile 載入、角色分流、管理員總覽、會員及地區頁面。 |
-| src/ShepherdingWorkspace.jsx | 呼牧小卡、對象詳細資料、私人資料、指派和每週紀錄。 |
+| src/ShepherdingWorkspace.jsx | 呼牧小卡、對象詳細資料、私人資料、指派、邀請和每週紀錄。 |
 | src/supabase.js | 以 Vite 環境變數建立 Supabase client；Auth 啟用 session persistence、token refresh、URL session detection。 |
 | src/style.css | 共用及工作區樣式、響應式版面。 |
 | index.html | Vite HTML 入口及頁面 metadata。 |
@@ -56,7 +56,8 @@ flowchart LR
 - admin：總覽儀表板、會員管理、地區清單、呼牧工作區。
 - 非 admin：進入呼牧工作區；工作區管理操作依角色顯示，實際授權仍由 RLS/Edge Function 驗證。
 - 呼牧工作區分成呼牧小卡和每週進度兩個分頁；小卡可開啟對象詳細頁。
-- UI 可見的未完成項目：會員停用/啟用、地區維護、系統設定、階段歷程和活動邀請管理。
+- 對象詳細頁的「邀請歷史」可新增及編輯紀錄，不會發送邀請或通知。
+- UI 可見的未完成項目：會員停用/啟用、地區維護、系統設定和階段變更。
 
 ## 資料流
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "./supabase";
+import InvitationPanel, { invitationFields } from "./InvitationPanel";
 import {
   buildPrivateDataInsertPayload,
   buildPrivateDataPayload,
@@ -59,6 +60,7 @@ function assignmentOperationError(error) {
 
   const message = String(error?.message || "").toLocaleLowerCase("en");
   if (message.includes("person does not exist")) return "呼牧對象不存在或已無法使用。";
+  if (message.includes("person is inactive")) return "此呼牧對象已停用，無法新增指派。";
   if (message.includes("person has no region")) return "此呼牧對象尚未設定地區，無法分配。";
   if (message.includes("region is inactive or unavailable")) return "對象所在地區未啟用或目前無法使用。";
   if (message.includes("member must be an active general member")) return "所選學員不是可接受分配的啟用中一般學員。";
@@ -204,7 +206,8 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
     regionId: regionFilter,
     stage: stageFilter,
     assigneeId: assigneeFilter,
-    status: manager ? statusFilter : "active",
+    // RLS still limits general members to their existing assignments, even when a person is inactive.
+    status: manager ? statusFilter : "all",
     sortBy,
   }), [people, regions, activeAssignments, assigneeNames, search, regionFilter, stageFilter, assigneeFilter, manager, statusFilter, sortBy]);
 
@@ -253,7 +256,7 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
         supabase.from("people_private").select("phone, line_id, general_notes, past_status_notes, contact_restrictions").eq("person_id", person.id).maybeSingle(),
         supabase.from("shepherding_assignments").select("id, person_id, student_user_id, assignment_type, assigned_by, assigned_at, ended_at, is_active, notes, created_at, updated_at").eq("person_id", person.id).order("assigned_at", { ascending: false }),
         supabase.from("person_stage_history").select("id, previous_stage, new_stage, change_reason, changed_by, changed_at").eq("person_id", person.id).order("changed_at", { ascending: false }),
-        supabase.from("event_invitations").select("id, event_type, event_name, invitation_status, invited_at, response_notes, notes, created_by, updated_by, created_at, updated_at").eq("person_id", person.id).order("created_at", { ascending: false }),
+        supabase.from("event_invitations").select(invitationFields).eq("person_id", person.id).order("created_at", { ascending: false }),
         supabase.from("weekly_updates").select("id, week_start_date, week_label, contact_status, progress_summary, notes, created_by, last_modified_by, created_at, updated_at").eq("person_id", person.id).order("week_start_date", { ascending: false }),
       ]);
 
@@ -879,23 +882,23 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
               </form>}
             </div>}
 
-            {!detailLoading && detailTab === "invitations" && <article className="panel">
-              <h3>聚會邀請歷史</h3>
-              {detailErrors.invitations
-                ? <p className="error" role="alert">邀請歷史無法載入；請確認目前帳號的資料存取權限。</p>
-                : invitations.length
-                  ? <div className="history-list">{invitations.map((invitation) => <article className="history-card" key={invitation.id}>
-                    <div className="history-card-heading">
-                      <strong>{invitation.event_name || invitation.event_type}</strong>
-                      <span className="history-status">{invitation.invitation_status || "未記錄狀態"}</span>
-                    </div>
-                    <p>邀請日期：{invitation.invited_at ? formatDate(invitation.invited_at) : formatTimestamp(invitation.created_at)}</p>
-                    {invitation.response_notes && <p>回覆：{invitation.response_notes}</p>}
-                    {invitation.notes && <p>備註：{invitation.notes}</p>}
-                    <p>建立者：{actorLabel(invitation.created_by)}｜最後更新：{actorLabel(invitation.updated_by)}</p>
-                  </article>)}</div>
-                  : <p className="empty">目前沒有可顯示的邀請紀錄。</p>}
-            </article>}
+            {!detailLoading && <div hidden={detailTab !== "invitations"}>
+              <InvitationPanel
+                key={selected.id}
+                personId={selected.id}
+                profile={profile}
+                manager={manager}
+                canAccess={!detailErrors.basic}
+                rows={invitations}
+                onSaved={(row) => setInvitations((current) => current.some((item) => item.id === row.id)
+                  ? current.map((item) => item.id === row.id ? row : item)
+                  : [row, ...current])}
+                loadError={detailErrors.invitations}
+                actorLabel={actorLabel}
+                formatDate={formatDate}
+                formatTimestamp={formatTimestamp}
+              />
+            </div>}
 
             {!detailLoading && detailTab === "weekly" && <article className="panel">
               <h3>每週呼牧紀錄</h3>

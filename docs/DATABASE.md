@@ -76,7 +76,7 @@
 | shepherding_assignments | people 與 profiles 的指派關聯，含類型、指派者、有效狀態及結束日期。 | 查詢有效指派、新增指派、取消指派。 |
 | weekly_updates | 對象每週接觸狀態、進度摘要、備註及建立/修改者。 | 每週紀錄列表、新增紀錄、修改摘要。 |
 | person_stage_history | 對象階段變更歷程及變更者。 | 目前沒有直接前端操作。 |
-| event_invitations | 對象活動邀請、回覆及建立/修改者。 | 目前沒有直接前端操作。 |
+| event_invitations | 對象活動邀請、回覆及建立/修改者。 | 對象詳細頁可列出、新增和編輯；無刪除或發送功能。 |
 | feature_settings | 功能開關及 JSON 設定。 | 目前未使用；設定介面為規劃中。 |
 | audit_logs | 操作者、動作、目標及細節。 | 目前沒有直接前端操作。 |
 
@@ -113,6 +113,12 @@ erDiagram
 
 UI 中隱藏操作不是授權控制；每項新增/修改功能仍需由資料庫 RLS 或 Edge Function 後端驗證。
 
+### 邀請紀錄寫入契約
+
+- 既有政策允許管理角色及可存取對象的一般學員新增；一般學員只能編輯自己建立且目前仍可存取對象的邀請。UI 不變更角色授權；資料庫 RLS 為最終判定。
+- 活動類型必填；名稱、狀態、日期、回覆及備註可空白。活動類型及狀態沿用既有文字欄，不自行設定固定選項。建立、修改者及時間由既有 trigger 產生，前端不傳入。
+- 編輯依邀請和對象 id 定位，並以已讀取的更新時間防止覆寫較新的版本。只有資料庫回傳同一對象及預期邀請才更新畫面。這個功能不讀寫 people 的舊欄位，也不新增 RLS、trigger 或 migration。
+
 ## RPC、trigger 與 Edge Functions
 
 目前前端呼叫的 RPC：
@@ -139,7 +145,7 @@ functions 使用的 Supabase 環境變數名稱是 `SUPABASE_URL`、`SUPABASE_PU
 
 ## 呼牧對象階段管理：已確認產品規則
 
-以下產品規則已確認；後端及 UI 尚未實作：
+以下產品規則已確認；後端已有離線候選，正式 migration 和 UI 尚未啟用：
 
 1. `people.current_stage` 保留 nullable `text`，使用自由文字，不新增 enum 或自行制定正式階段清單。介面可對目前可見的既有階段提供建議值。
 2. 階段變更原因必填；空字串或只有空白不接受。
@@ -150,7 +156,11 @@ functions 使用的 Supabase 環境變數名稱是 `SUPABASE_URL`、`SUPABASE_PU
 7. `people.current_stage` 更新與 history 建立必須在同一交易。歷史寫入失敗時，階段更新一併回滾。
 8. 保留現有 `people` 和 `person_stage_history` SELECT RLS，不擴張一般學員資料範圍。
 
-### 待實作後端方案
+### 離線候選
+
+[person-stage-change.sql](../supabase/baseline-candidates/person-stage-change.sql) 實作一個窄範圍的 SECURITY DEFINER RPC。它檢查登入的管理角色和對象存取權，在交易中鎖定該對象、比較前後階段並寫入歷史。前值、操作者與時間由資料庫決定。表級 trigger 防止 API 角色直接改階段，並保留其他基本資料的正常更新；撤銷 API 角色直接變更歷史的權限。這不依賴由呼叫者提供的交易變數。切換正式 migration 前需分開確認函式擁有者、API 角色權限、現有資料匯入流程與 Supabase 回歸結果。
+
+### 先前方案比較
 
 建議採 `SECURITY INVOKER` RPC + 受控 trigger。RPC 以 `auth.uid()` 確認登入，並呼叫 `private.can_manage_shepherding()` 確認管理角色；更新 `people.current_stage` 時仍經過既有 people RLS。RPC 驗證自由文字階段及非空原因，將原因設為交易區域內的操作上下文，然後只更新指定 person。此上下文只傳遞原因，不可作為身份或授權依據；trigger 仍須自行確認 `auth.uid()` 及管理 helper。trigger 僅在 `OLD.current_stage IS DISTINCT FROM NEW.current_stage` 時，使用資料庫的 OLD/NEW、`auth.uid()` 和 `now()` 建立 history。若無受控原因上下文，trigger 應拒絕階段更新，避免直接 table update 繞過記錄。
 

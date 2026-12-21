@@ -29,7 +29,7 @@
 
 ## 對象停用規則
 
-以下是**已確認的產品規則，後端實作尚待後續功能**：
+以下是**已確認的產品規則，後端驗收候選未上線**：
 
 - 對象停用後僅停止新指派。
 - 已存在的有效指派不自動取消。
@@ -37,6 +37,8 @@
 - 停用不是撤銷讀取權限，也不代表刪除歷史資料。
 - 未來必須在資料庫或受控後端阻止對停用對象新增指派，不能只隱藏前端按鈕。
 - 重新啟用後恢復接受新指派的資格。
+
+離線驗證用的候選 SQL 位於 [inactive-assignment-guard.sql](../supabase/baseline-candidates/inactive-assignment-guard.sql)，不在 migration 路徑。候選只在新指派 INSERT 時檢查對象並用列鎖與停用操作序列化，不新增或修改 RLS，也不取消任何舊指派。不擴充成更換既有指派對象或重新啟用舊指派的規則；這些不是本次 UI 流程。已在隔離 PostgreSQL 17.12 驗證兩種提交順序；仍須在獨立 Supabase 驗證完整角色與資料 API，才可另作正式 migration。若回復，僅移除本候選新增的 trigger 與函式，不更動既有指派或政策。
 
 ## 指派與交接的現況限制
 
@@ -46,7 +48,7 @@
 - `get_assignable_members_for_region(uuid)` 會檢查呼牧管理角色，僅回傳指定有效地區中、啟用且具該地區授權的一般學員。`enforce_assignment_region_authorization()` 在新增/更新有效指派時再次檢查對象地區、地區狀態、學員角色/啟用狀態及地區授權。
 - 現有 trigger **未檢查 `people.is_active`**。目前前端會阻止停用對象新增指派，但有權限的 authenticated 管理角色仍可經其他 API 路徑寫入；要完整落實停用規則，需經核准補上資料庫或受控後端檢查。
 - `shepherding_assignments_active_unique` 是 `(person_id, student_user_id, assignment_type)` 的有效列 partial unique index。它可防止同類型重複，但不阻止相同對象/學員以不同 `assignment_type` 同時有效。前端會隱藏已負責學員並阻擋重複操作；要涵蓋競態及直接 API 寫入，需核准後端唯一性規則。
-- 目前交接需要先建立新指派、再結束舊指派的兩次 API 寫入；沒有既有 transaction RPC 保證原子性。不得把兩次請求包裝成看似原子操作；交接需先設計並核准單一資料庫交易入口。
+- 正式環境尚無交接 RPC，不以兩次獨立 API 寫入代替交易。離線候選 [assignment-handoff.sql](../supabase/baseline-candidates/assignment-handoff.sql) 以單次交易關閉舊指派、保留舊列與備註、沿用指派類型建立新列，並由伺服器記錄操作者。候選仍需完整 Supabase 驗收；未啟用正式 RPC 或前端入口。
 - `assigned_by` 欄位由目前前端以登入者 ID 寫入，但現有 trigger 未強制等於 `auth.uid()`。若需要抵抗管理角色直接 API 偽造操作者，應另行核准後端 actor enforcement。
 - 結束指派使用 `is_active=false` 及 `ended_at`，保留原列；資料沒有取消原因欄位，不得推測或另造取消/交接原因。
 
