@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "./supabase";
 import ShepherdingWorkspace from "./ShepherdingWorkspace";
+import RegionDirectory from "./RegionDirectory";
 import "./style.css";
 
 const roles = {
@@ -917,20 +918,7 @@ export default function App() {
                     )}
 
                     {page === "regions" && (
-                        <div className="region-list">
-                            {regions.map((region) => (
-                                <section className="panel region" key={region.id}>
-                                    <b>⌖</b>
-
-                                    <div>
-                                        <h2>{region.name}</h2>
-                                        <small>{region.id}</small>
-                                    </div>
-
-                                    <MemberStatus active={region.is_active} />
-                                </section>
-                            ))}
-                        </div>
+                        <RegionDirectory regions={regions} refreshing={refreshing} />
                     )}
 
                     {page === "workspace" && (
