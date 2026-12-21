@@ -14,6 +14,8 @@ const load = (packageName, prefix) => require(require.resolve(packageName, {
   paths: [resolve(prefix || process.cwd())],
 }));
 const native = process.argv.includes("--native");
+const baselineDir = process.env.SHEPHERDING_SCHEMA_REVIEW_DIR;
+assert.ok(!baselineDir || native, "Schema review requires --native and a disposable local cluster.");
 const testHandoff = process.argv.includes("--handoff");
 const testStages = process.argv.includes("--stages");
 let cluster;
@@ -74,48 +76,76 @@ try {
     CREATE ROLE anon;
     CREATE ROLE service_role;
     CREATE SCHEMA auth;
-    CREATE SCHEMA private;
-    GRANT USAGE ON SCHEMA auth, private TO authenticated;
+    GRANT USAGE ON SCHEMA auth TO authenticated;
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
       SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
     $$;
   `);
 
-  for (const table of tables) {
-    const columns = snapshot.columns.filter((column) => column.object_name === table);
-    const declarations = columns.map((column) => [
-      column.column_name, column.data_type, column.nullable ? "" : "NOT NULL",
-      column.default_expr ? "DEFAULT " + column.default_expr : "",
-    ].join(" "));
-    await db.exec(`CREATE TABLE public.${table} (${declarations.join(", ")})`);
-  }
-
-  for (const name of functions) {
-    await db.exec(snapshot.functions.find((row) => row.function_name === name).definition);
-  }
-
-  for (const table of policyTables) {
-    await db.exec(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`);
-    for (const row of permissions.table_and_sequence_grants.filter((grant) =>
-      grant.object_name === table && grant.grantee === "authenticated" &&
-      ["SELECT", "INSERT", "UPDATE"].includes(grant.privilege_type))) {
-      await db.exec(`GRANT ${row.privilege_type} ON public.${table} TO authenticated`);
+  if (baselineDir) {
+    // Minimal Auth interface for foreign keys and the app-owned profile trigger.
+    // This intentionally does not emulate GoTrue or compare managed-role ACLs.
+    await db.exec(`
+      CREATE TABLE auth.users (
+        id uuid PRIMARY KEY,
+        raw_user_meta_data jsonb NOT NULL DEFAULT '{}'::jsonb
+      );
+    `);
+    await db.exec(readFileSync(resolve(baselineDir, "remote-schema.sql"), "utf8"));
+    await db.exec("SET search_path TO public; SET row_security = on; SET statement_timeout = '10s'");
+    await db.exec(readFileSync(resolve(baselineDir, "local-auth-bootstrap.sql"), "utf8"));
+  } else {
+    await db.exec("CREATE SCHEMA private; GRANT USAGE ON SCHEMA private TO authenticated");
+    for (const table of tables) {
+      const columns = snapshot.columns.filter((column) => column.object_name === table);
+      const declarations = columns.map((column) => [
+        column.column_name, column.data_type, column.nullable ? "" : "NOT NULL",
+        column.default_expr ? "DEFAULT " + column.default_expr : "",
+      ].join(" "));
+      await db.exec(`CREATE TABLE public.${table} (${declarations.join(", ")})`);
     }
-    for (const row of snapshot.policies.filter((policy) => policy.table_name === table)) {
-      await db.exec(`CREATE POLICY ${row.policyname} ON public.${table} FOR ${row.command} TO authenticated ` +
-        (row.using_expression ? `USING (${row.using_expression}) ` : "") +
-        (row.with_check_expression ? `WITH CHECK (${row.with_check_expression})` : ""));
+
+    for (const name of functions) {
+      await db.exec(snapshot.functions.find((row) => row.function_name === name).definition);
     }
+
+    for (const table of policyTables) {
+      await db.exec(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`);
+      for (const row of permissions.table_and_sequence_grants.filter((grant) =>
+        grant.object_name === table && grant.grantee === "authenticated" &&
+        ["SELECT", "INSERT", "UPDATE"].includes(grant.privilege_type))) {
+        await db.exec(`GRANT ${row.privilege_type} ON public.${table} TO authenticated`);
+      }
+      for (const row of snapshot.policies.filter((policy) => policy.table_name === table)) {
+        await db.exec(`CREATE POLICY ${row.policyname} ON public.${table} FOR ${row.command} TO authenticated ` +
+          (row.using_expression ? `USING (${row.using_expression}) ` : "") +
+          (row.with_check_expression ? `WITH CHECK (${row.with_check_expression})` : ""));
+      }
+    }
+
+    for (const row of snapshot.triggers.filter((trigger) => trigger.table_name === "shepherding_assignments")) {
+      await db.exec(row.definition);
+    }
+
   }
 
-  for (const row of snapshot.triggers.filter((trigger) => trigger.table_name === "shepherding_assignments")) {
-    await db.exec(row.definition);
+  async function createProfile(id, role = "general_member") {
+    if (baselineDir) {
+      await db.query("INSERT INTO auth.users (id, raw_user_meta_data) VALUES ($1, $2)",
+        [id, { full_name: "Synthetic user" }]);
+      const profile = (await db.query("SELECT role, display_name FROM public.profiles WHERE id = $1", [id])).rows[0];
+      assert.deepEqual(profile, { role: "general_member", display_name: "Synthetic user" });
+      if (role !== "general_member") await db.query("UPDATE public.profiles SET role = $2 WHERE id = $1", [id, role]);
+      return;
+    }
+    await db.query("INSERT INTO public.profiles (id, role) VALUES ($1, $2)", [id, role]);
   }
 
   await db.exec(candidate("inactive-assignment-guard.sql"));
+  await createProfile(manager, "admin");
+  await createProfile(existingStudent);
+  await createProfile(newStudent);
   await db.exec(`
-    INSERT INTO public.profiles (id, role) VALUES ('${manager}', 'admin'),
-      ('${existingStudent}', 'general_member'), ('${newStudent}', 'general_member');
     INSERT INTO public.regions (id, name) VALUES ('${region}', 'Synthetic region');
     INSERT INTO public.people (id, full_name, region_id) VALUES ('${person}', 'Synthetic person', '${region}');
     INSERT INTO public.people_private (person_id, general_notes) VALUES ('${person}', 'Synthetic note');
@@ -155,6 +185,26 @@ try {
   });
   assert.deepEqual(kept, [[initial], [{ id: person }], [{ person_id: person }]]);
 
+  // The Codex baseline checks use another eligible student to verify that
+  // belonging to a region does not by itself grant access to private rows.
+  if (baselineDir) {
+    const otherDetails = await asUser(newStudent, () => db.query(
+      "SELECT person_id FROM public.people_private WHERE person_id = $1", [person],
+    ));
+    assert.deepEqual(otherDetails.rows, []);
+    const studentCancel = await asUser(existingStudent, () => db.query(
+      "UPDATE public.shepherding_assignments SET is_active = false WHERE id = $1 RETURNING id", [initial.id],
+    ));
+    assert.equal(studentCancel.rowCount, 0);
+
+    const shepherd = uid(9);
+    await createProfile(shepherd, "shepherding_member");
+    await assert.rejects(asUser(shepherd, () => db.query(
+      "INSERT INTO public.shepherding_assignments (person_id, student_user_id) VALUES ($1, $2)",
+      [person, newStudent],
+    )), { code: "P0001", message: "Assignment rejected: person is inactive." });
+  }
+
   const cancelled = await asUser(manager, () => db.query(
     "UPDATE public.shepherding_assignments SET is_active = false WHERE id = $1 RETURNING is_active", [initial.id],
   ));
@@ -166,7 +216,8 @@ try {
     await db.exec(candidate("assignment-handoff.sql"));
     const intended = uid(7);
     const outOfRegion = uid(8);
-    await db.query("INSERT INTO profiles (id) VALUES ($1), ($2)", [intended, outOfRegion]);
+    await createProfile(intended);
+    await createProfile(outOfRegion);
     await db.query("INSERT INTO user_region_access (user_id, region_id) VALUES ($1, $2)", [intended, region]);
     const source = await insert(existingStudent);
     const transfer = (by, next) => asUser(by, () =>
@@ -255,7 +306,7 @@ try {
     const first = await connect();
     const second = await connect();
     const beneficiary = uid(6);
-    await db.query("INSERT INTO profiles (id, role) VALUES ($1, 'general_member')", [beneficiary]);
+    await createProfile(beneficiary);
     await db.query("INSERT INTO user_region_access (user_id, region_id) VALUES ($1, $2)", [beneficiary, region]);
 
     const pid = async (client) => (await client.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
@@ -305,6 +356,7 @@ try {
     const result = await asUser(beneficiary, () =>
       db.query("SELECT id, is_active FROM shepherding_assignments WHERE id = $1", [rows[0].id]));
     assert.deepEqual(result.rows, [{ id: rows[0].id, is_active: true }]);
+    if (baselineDir) console.log("PASS restored application schema and local Auth-to-profile trigger (synthetic Auth only)");
     console.log(`PASS PostgreSQL ${version}: both transaction orders serialize correctly`);
   }
 } finally {

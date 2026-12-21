@@ -22,6 +22,15 @@
 
 測試會明確檢查兩條連線確實互相等待，再驗證兩種提交先後。用完即停並清除暫存叢集。完整的 Supabase Auth、Data API、pgTAP 整合驗證仍待獨立測試環境及審核過的 baseline。
 
+## 在已審閱的純結構候選上覆驗
+
+若已取得並審閱純結構候選，可用相同的原生 PostgreSQL 測試還原完整的應用程式 schema。將 `remote-schema.sql` 與 `local-auth-bootstrap.sql` 放在 repo 之外的同一個資料夾，絕不能包含正式資料或憑證：
+
+    PG_NATIVE_TEST_PREFIX=/tmp/fttt-native-test SHEPHERDING_SCHEMA_REVIEW_DIR=/path/to/reviewed-schema \
+      node supabase/tests/inactive-assignment-snapshot-smoke.mjs --native --handoff --stages
+
+測試會新建僅可本機連線的暫存叢集，不接受遠端資料庫 URL；以合成帳號確認 Auth trigger 建立 profile，並驗證呼牧組學員不能對停用對象新增指派、原負責學員仍可讀取、同區域但未受指派的學員讀不到私人資料。此路徑不驗證 Supabase Auth 登入、Data API、Edge Functions 或受管角色權限，也不會把候選加入 migration。
+
 ## 啟用測試前置條件
 
 1. 建立/核准與正式環境分離的測試 Supabase project，或備妥 Docker Desktop 的本機 Supabase stack。

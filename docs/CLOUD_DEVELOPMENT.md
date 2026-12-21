@@ -9,6 +9,6 @@
 3. 完整整合驗收：需要獨立 Supabase staging，或在 GitHub 託管 Ubuntu runner 上以 Docker 啟動完整測試堆疊。兩者都用純結構 baseline 和合成資料驗證 Auth、Data API、RLS 和 Edge Functions。雲端開發機的 PostgreSQL 結果不能代替這一層。
 4. 交付：如有 GitHub 寫入權，只推送本專案 feature 或 fix 分支，送草稿 PR 給 develop。連接時只授權此 repo。不直接改既有 PR、不合併 main、不變更部署、工作流程或正式環境設定。無寫入權時，以可重放的 Git patch 交付。
 
-Supabase staging 優先使用獨立專案，避免借正式專案測試；新資源若有費用，先確認預算。既有的本機 schema-only 候選可作為雲端測試輸入，但不是繼續前端和 PostgreSQL 規則開發的先決條件。若候選仍只在 Windows，等方便時再提供，不需要上傳憑證或資料列。
+Supabase staging 優先使用獨立專案，避免借正式專案測試；新資源若有費用，先確認預算。既有的本機 schema-only 候選可作為雲端測試輸入，但不是繼續前端和 PostgreSQL 規則開發的先決條件。用 `SHEPHERDING_SCHEMA_REVIEW_DIR` 指向已審閱且保存在版本庫外的純結構候選，就可在雲端覆驗；請勿上傳憑證、正式資料列或原始候選至公開 repo。
 
 可重跑的 PostgreSQL 測試指令見 [supabase/tests/README.md](../supabase/tests/README.md)。
