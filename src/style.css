@@ -1257,3 +1257,20 @@ td small {
   background: #fff;
   font: inherit;
 }
+
+.person-27s-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr));
+  gap: 12px;
+}
+
+.person-27s-fields dt {
+  color: #52685b;
+  font-size: .85em;
+}
+
+.person-27s-fields dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

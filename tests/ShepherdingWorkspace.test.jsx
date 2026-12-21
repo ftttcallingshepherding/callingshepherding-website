@@ -40,6 +40,7 @@ vi.mock("../src/supabase", () => ({
           return query;
         },
         order: () => query,
+        range: () => query,
         maybeSingle: async () => {
           const result = await resolveQuery();
           return { ...result, data: result.data?.[0] || null };
@@ -1059,4 +1060,15 @@ describe("invitation management through the person detail", () => {
     expect(screen.getByRole("button", { name: "儲存邀請紀錄" }).disabled).toBe(true);
     expect(screen.queryByText("已更新邀請紀錄。")).toBeNull();
   });
+});
+
+it("管理角色可開啟 27S 跨區進程，一般學員沒有入口", async () => {
+  setDetailFixtures();
+  const manager = render(<ShepherdingWorkspace profile={{ id: "admin-id", role: "admin" }} />);
+  fireEvent.click(screen.getByRole("button", { name: "跨區呼牧進程" }));
+  expect(await screen.findByRole("heading", { name: "27S 跨區呼牧進程" })).toBeTruthy();
+  expect(screen.getByRole("columnheader", { name: "尚無學員" })).toBeTruthy();
+  manager.unmount();
+  render(<ShepherdingWorkspace profile={{ id: "student-id", role: "general_member" }} />);
+  expect(screen.queryByRole("button", { name: "跨區呼牧進程" })).toBeNull();
 });

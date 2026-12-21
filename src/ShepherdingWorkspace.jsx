@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "./supabase";
 import InvitationPanel, { invitationFields } from "./InvitationPanel";
+import ProgressOverview27s from "./ProgressOverview27s";
+import PersonCard27s from "./PersonCard27s";
+import { readVisiblePages } from "./progress27s";
 import {
   buildPrivateDataInsertPayload,
   buildPrivateDataPayload,
@@ -70,6 +73,7 @@ function assignmentOperationError(error) {
 
 const detailTabs = [
   ["basic", "基本資料"],
+  ["card27s", "27S 小卡總覽"],
   ["private", "私人資料"],
   ["stages", "階段歷史"],
   ["assignments", "指派歷史"],
@@ -101,6 +105,7 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
   const savingWeeklyRef = useRef(false);
   const [detailTab, setDetailTab] = useState("basic");
   const [detailLoading, setDetailLoading] = useState(false);
+  const detailRequestId = useRef(0);
   const [detailErrors, setDetailErrors] = useState({});
   const [detailActors, setDetailActors] = useState({});
   const [editingPerson, setEditingPerson] = useState(false);
@@ -123,6 +128,7 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
   const [busy, setBusy] = useState(false);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState("");
+  const [overviewUnavailable, setOverviewUnavailable] = useState(false);
   const [notice, setNotice] = useState("");
   const [showPersonForm, setShowPersonForm] = useState(false);
   const [personForm, setPersonForm] = useState({ full_name: "", gender: "", region_id: "", congregation: "", training_term_or_desire: "" });
@@ -137,10 +143,14 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
     setError("");
     try {
       const [peopleResult, regionResult, weeklyResult, assignmentListResult] = await Promise.all([
-        supabase.from("people").select("id, legacy_code, full_name, gender, region_id, congregation, training_term_or_desire, current_stage, current_contact_status, responsible_elder_name, responsible_elder_contacted, is_active, updated_at").order("full_name"),
+        readVisiblePages((from, to) => supabase.from("people")
+          .select("id, legacy_code, full_name, gender, region_id, congregation, training_term_or_desire, current_stage, current_contact_status, responsible_elder_name, responsible_elder_contacted, is_active, updated_at", { count: "exact" })
+          .order("id").range(from, to)),
         supabase.from("regions").select("id, name, is_active").order("name"),
         supabase.from("weekly_updates").select("id, person_id, week_start_date, week_label, contact_status, progress_summary, notes, created_by, last_modified_by, created_at, updated_at").order("week_start_date", { ascending: false }),
-        supabase.from("shepherding_assignments").select("id, person_id, student_user_id, assignment_type, assigned_at").eq("is_active", true).order("assigned_at", { ascending: false }),
+        readVisiblePages((from, to) => supabase.from("shepherding_assignments")
+          .select("id, person_id, student_user_id, assignment_type, assigned_at", { count: "exact" })
+          .eq("is_active", true).order("id").range(from, to)),
       ]);
       if (peopleResult.error) throw peopleResult.error;
       if (regionResult.error) throw regionResult.error;
@@ -149,6 +159,8 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
 
       const weeklyRows = weeklyResult.data || [];
       const activeAssignmentRows = assignmentListResult.data || [];
+      setOverviewUnavailable(false);
+
       const creatorIds = [...new Set(weeklyRows.map((row) => row.created_by).filter(Boolean))];
       let creatorMap = {};
 
@@ -188,6 +200,7 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
       setWeeklyCreators(creatorMap);
       setAssigneeNames(assigneeMap);
     } catch (e) {
+      setOverviewUnavailable(true);
       setError(e.message || "讀取呼牧資料失敗。");
     } finally {
       setBusy(false);
@@ -236,6 +249,7 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
   }, new Map()), [activeAssignments]);
 
   async function openPerson(person, { preserveTab = false } = {}) {
+    const requestId = ++detailRequestId.current;
     setSelected(person);
     if (!preserveTab) setDetailTab("basic");
     setPrivateData(null);
@@ -260,6 +274,7 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
         supabase.from("weekly_updates").select("id, week_start_date, week_label, contact_status, progress_summary, notes, created_by, last_modified_by, created_at, updated_at").eq("person_id", person.id).order("week_start_date", { ascending: false }),
       ]);
 
+      if (requestId !== detailRequestId.current) return;
       const results = {
         basic: personResult,
         private: privateResult,
@@ -295,6 +310,7 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
             .from("profiles")
             .select("id, display_name, student_number, role")
             .in("id", actorIds);
+          if (requestId !== detailRequestId.current) return;
           if (actorError) {
             setDetailErrors((current) => ({ ...current, actors: true }));
           } else {
@@ -306,9 +322,9 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
         }
       }
     } catch {
-      setDetailErrors({ detail: true });
+      if (requestId === detailRequestId.current) setDetailErrors({ detail: true });
     } finally {
-      setDetailLoading(false);
+      if (requestId === detailRequestId.current) setDetailLoading(false);
     }
   }
 
@@ -685,9 +701,15 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
       {notice && <div className="success-banner" role="status">{notice}<button onClick={() => setNotice("")}>關閉</button></div>}
 
       <div className="workspace-tabs">
-        <button className={tab === "people" ? "active" : ""} onClick={() => { setTab("people"); setSelected(null); }}>呼牧小卡</button>
+        <button className={tab === "people" ? "active" : ""} onClick={() => { detailRequestId.current++; setTab("people"); setSelected(null); }}>呼牧小卡</button>
         <button className={tab === "weekly" ? "active" : ""} onClick={() => setTab("weekly")}>每週進度</button>
+        {manager && <button className={tab === "progress" ? "active" : ""}
+          onClick={() => setTab("progress")}>跨區呼牧進程</button>}
+
       </div>
+
+      {manager && tab === "progress" && <ProgressOverview27s people={people} regions={regions}
+        assignments={activeAssignments} loading={busy} unavailable={overviewUnavailable} />}
 
       {tab === "people" && !selected && (
         <>
@@ -743,7 +765,7 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
       {tab === "people" && selected && (
         <div className="workspace-detail">
           <div className="workspace-detail-actions">
-            <button className="light" onClick={() => { setEditingPerson(false); setPersonEditForm(null); setEditingPrivateData(false); setPrivateDataForm(null); setSelected(null); }} disabled={savingPerson || savingPrivateData}>← 返回清單</button>
+            <button className="light" onClick={() => { detailRequestId.current++; setEditingPerson(false); setPersonEditForm(null); setEditingPrivateData(false); setPrivateDataForm(null); setSelected(null); }} disabled={savingPerson || savingPrivateData}>← 返回清單</button>
             {manager && !editingPerson && !detailLoading && !detailErrors.basic && <button className="primary" onClick={startPersonEdit}>編輯基本資料</button>}
           </div>
           <div className="workspace-detail-heading"><div><small>{selected.legacy_code || "呼牧對象"}</small><h2>{selected.full_name}</h2><p>{selected.gender || "未設定性別"}｜{selected.congregation || "未設定會所"}</p></div><span className="tag-on">{selected.current_stage || "階段未設定"}</span></div>
@@ -762,6 +784,12 @@ export default function ShepherdingWorkspace({ profile, onSignOut }) {
           <div id="person-detail-panel" role="tabpanel" aria-labelledby={`detail-tab-${detailTab}`} className="workspace-detail-content">
             {detailLoading && <p className="hint" role="status">正在載入對象詳細資料…</p>}
             {!detailLoading && detailErrors.detail && <p className="error" role="alert">詳細資料載入失敗，請稍後重新開啟。</p>}
+
+            {!detailLoading && detailTab === "card27s" && (detailErrors.basic || detailErrors.detail
+              ? <p className="error" role="alert">無法確認小卡資料，請重新開啟對象。</p>
+              : <PersonCard27s person={selected} region={regions.find((region) => region.id === selected.region_id)?.name}
+                  assignments={assignments} weekly={personWeekly} invitations={invitations}
+                  errors={detailErrors} actorLabel={actorLabel} />)}
 
             {!detailLoading && detailTab === "basic" && (detailErrors.basic
               ? <p className="error" role="alert">基本資料無法載入，請稍後返回清單並重新開啟。</p>
